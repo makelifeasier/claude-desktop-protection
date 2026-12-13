@@ -1,5 +1,7 @@
 # Claude Desktop Protection
 
+官方永久免费。允许依照 GPLv3 收费再分发，第三方收费不代表官方。另一个独立项目见 [mihomo-kill-switch-windows](https://github.com/makelifeasier/mihomo-kill-switch-windows)。
+
 [下载 v1.0.0-rc.6](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.0-rc.6) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
 
 Windows 11 x64 预览版 **v1.0.0-rc.6**，未签名。用于限制 Claude Desktop、相关辅助进程和可选专用浏览器的网络路径。项目可以单独使用。安装、迁移和卸载均独立于 Clash Kill Switch。
