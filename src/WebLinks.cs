@@ -7,7 +7,7 @@ using System.Reflection;
 using System.Windows.Forms;
 
 [assembly: AssemblyFileVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0.0-rc.6")]
+[assembly: AssemblyInformationalVersion("1.0.0")]
 
 internal static class ClaudeWebLinks
 {

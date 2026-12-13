@@ -1,7 +1,7 @@
 ﻿# Runtime helpers. Import has no side effects and never starts the relay.
 $ErrorActionPreference='Stop'
 $script:Product='ClaudeDesktopProtection'
-$script:ProductVersion='1.0.0-rc.6'
+$script:ProductVersion='1.0.0'
 $script:InstallDir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $Product
 $script:GuardRoot=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $Product
 $script:UserRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $Product

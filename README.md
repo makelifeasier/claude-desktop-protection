@@ -2,9 +2,9 @@
 
 官方永久免费。允许依照 GPLv3 收费再分发，第三方收费不代表官方。另一个独立项目见 [mihomo-kill-switch-windows](https://github.com/makelifeasier/mihomo-kill-switch-windows)。
 
-[下载 v1.0.0-rc.6](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.0-rc.6) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
+[下载安装包 v1.0.0](https://github.com/makelifeasier/claude-desktop-protection/releases/download/v1.0.0/Claude-Desktop-Protection-v1.0.0-win-x64-Setup.exe) · [校验值和源码](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.0) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
 
-Windows 11 x64 预览版 **v1.0.0-rc.6**，未签名。用于限制 Claude Desktop、相关辅助进程和可选专用浏览器的网络路径。项目可以单独使用。安装、迁移和卸载均独立于 Clash Kill Switch。
+Windows 11 x64 正式版 **v1.0.0**，未签名。用于限制 Claude Desktop、相关辅助进程和可选专用浏览器的网络路径。项目可以单独使用。安装、迁移和卸载均独立于 Clash Kill Switch。
 
 ## 先选择需要的功能
 
@@ -12,7 +12,7 @@ Windows 11 x64 预览版 **v1.0.0-rc.6**，未签名。用于限制 Claude Deskt
 | --- | --- |
 | 只保护桌面版 | 安装当前用户的 Claude Desktop MSIX，准备 ClaudeCage、专用 Mihomo、Node.js 和可核验的代理出口。 |
 | 同时保护网页 | 在专项面板中使用受支持的 Mozilla 企业版 MSI 加装专用 Firefox。个人 Firefox 不受管理。网页关联需用户在 Windows 默认应用中另行选择。 |
-| 与整机网络保护联动 | 另装 Clash Kill Switch（本次联动实测为 v1.3.0-rc.5），确认受管 Global 或 Rule 已就绪。若在 Clash 中启用严格出口，还须核验通过。联动默认关闭。 |
+| 与整机网络保护联动 | 另装 Clash Kill Switch（[下载 v1.3.0](https://github.com/makelifeasier/mihomo-kill-switch-windows/releases/tag/v1.3.0)，联动测试使用 v1.3.0-rc.5），确认受管 Global 或 Rule 已就绪。若在 Clash 中启用严格出口，还须核验通过。联动默认关闭。 |
 
 开启联动后，切换 Global / Rule 时若网络保护暂未就绪，运行中的中继会断开连接并等待。恢复后自动重新核验，核验通过才允许重新连接。手动停止中继会取消等待，不会自动打开 Claude 或 Firefox。
 

@@ -15,7 +15,7 @@ internal static class DesktopPanel
     const string Label = "Claude Desktop Protection";
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
     static readonly string Shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-    const string Unknown = "{\"SchemaVersion\":1,\"Product\":\"ClaudeDesktopProtection\",\"Version\":\"1.0.0-rc.6\",\"State\":\"Unknown\",\"Reason\":\"ReadFailed\",\"Ready\":false,\"Enabled\":false,\"Linked\":false,\"ClashCompatible\":false,\"RelayPort\":0,\"CheckedUtc\":\"@utc@\",\"ValidUntilUtc\":null}";
+    const string Unknown = "{\"SchemaVersion\":1,\"Product\":\"ClaudeDesktopProtection\",\"Version\":\"1.0.0\",\"State\":\"Unknown\",\"Reason\":\"ReadFailed\",\"Ready\":false,\"Enabled\":false,\"Linked\":false,\"ClashCompatible\":false,\"RelayPort\":0,\"CheckedUtc\":\"@utc@\",\"ValidUntilUtc\":null}";
 
     [STAThread]
     static int Main(string[] args)
