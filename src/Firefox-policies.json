@@ -1,0 +1,55 @@
+{
+  "policies": {
+    "Proxy": {
+      "Mode": "manual",
+      "Locked": true,
+      "HTTPProxy": "127.0.0.1:@RELAY_PORT@",
+      "SSLProxy": "127.0.0.1:@RELAY_PORT@",
+      "Passthrough": ""
+    },
+    "DNSOverHTTPS": {
+      "Enabled": false,
+      "Locked": true
+    },
+    "CaptivePortal": false,
+    "Handlers": {
+      "schemes": {
+        "claude": {
+          "action": "useHelperApp",
+          "ask": true,
+          "handlers": [
+            {
+              "name": "Claude (protected)",
+              "path": "@LINK_HANDLER@"
+            }
+          ]
+        }
+      }
+    },
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "Preferences": {
+      "media.peerconnection.enabled": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "network.connectivity-service.enabled": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "network.dns.disablePrefetch": {
+        "Value": true,
+        "Status": "locked"
+      },
+      "network.prefetch-next": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "network.http.http3.enable": {
+        "Value": false,
+        "Status": "locked"
+      }
+    }
+  }
+}
