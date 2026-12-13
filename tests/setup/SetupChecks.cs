@@ -188,6 +188,18 @@ internal static class SetupChecks {
         queued.Clear();issues.Clear();
         Install.CleanupManaged(dir,r.Files,path=>{},fakeLock,path=>{queued.Add(path);return false;},issues);
         Check(issues.Count>=2 && Directory.GetFiles(dir).Length==2 && queued.Count==2,"continue after failed reboot scheduling");
+        dir=Child("desktop-removed");
+        Directory.CreateDirectory(dir);
+        var shortcuts=new Dictionary<string,string>();
+        foreach(var name in new[]{"owned-desktop-0.lnk","owned-desktop-1.lnk"}){
+            var shortcut=Path.Combine(dir,name);
+            File.WriteAllText(shortcut,"previous shortcut");
+            shortcuts.Add(name,Guard.Hash(shortcut));
+        }
+        issues.Clear();
+        Install.CleanupManaged(dir,shortcuts,path=>{},File.Delete,path=>false,issues);
+        Check(issues.Count==0 && !Directory.Exists(dir),"clean the two managed desktop shortcut backups");
+        Check(!Receipt.SafeName("owned-desktop-0.lnk"),"desktop shortcut backups are never installer payload entries");
     }
     static void Recovery(){
         string owner=Guard.Sid;
@@ -265,6 +277,26 @@ internal static class SetupChecks {
         Check(missing,"missing file not falsely reported as a lock");
     }
     static void OptionalBrowser(){
+        string record=Browser.PauseAdvice("更改配置");
+        Check(record.Contains("停用保护") && record.Contains("中继") && record.Contains("直连") &&
+            record.Contains("启用或修复保护"),"pause guidance distinguishes relay stop from disabling protection");
+        foreach(string op in new[]{"--configure","--configure-file","--restore-config"}) {
+            Check(Browser.Configuring(op),"configuration operation mapped "+op);
+            Reject(()=>Browser.ConfirmMaintenance(op,BrowserState.DesktopOnly,true,false),"configuration blocked on ledger alone "+op);
+            Reject(()=>Browser.ConfirmMaintenance(op,BrowserState.Installed,true,true),"configured Firefox protected "+op);
+            Reject(()=>Browser.ConfirmMaintenance(op,BrowserState.Installed,false,true),"orphan Firefox policy preserved "+op);
+            Reject(()=>Browser.ConfirmMaintenance(op,BrowserState.Other,false,false),"unknown Firefox ownership preserved "+op);
+            Browser.ConfirmMaintenance(op,BrowserState.DesktopOnly,false,false);
+            Browser.ConfirmMaintenance(op,BrowserState.Installed,false,false);
+        }
+        Check(!Browser.Configuring("--repair") && !Browser.Configuring("--remove-firefox"),"separate program repair and browser removal");
+        string active=Browser.InstalledAdvice("153.9.0",true);
+        Check(active.Contains("153.9.0") && active.Contains("无需重复安装") &&
+            active.Contains("打开专用 Firefox") && active.Contains("停用保护"),"installed version and protected use visible");
+        Check(Browser.InstalledAdvice("153.9.0",false).Contains("启用或修复保护"),"disabled browser needs protection before launch");
+        Check(Browser.Describe(BrowserState.DesktopOnly,"").Contains("未安装") &&
+            Browser.Describe(BrowserState.Incomplete,"").Contains("不完整") &&
+            Browser.Describe(BrowserState.Other,"").Contains("归属"),"distinguish missing, partial and unowned Firefox");
         var empty=Browser.Classify(false,false,false,false,false);
         var installed=Browser.Classify(true,true,true,true,false);
         Check(empty==BrowserState.DesktopOnly && installed==BrowserState.Installed,"distinguish desktop-only from deployed Firefox");
@@ -294,7 +326,8 @@ internal static class SetupChecks {
         var a=Assembly.Load(File.ReadAllBytes(file));
         var resources=a.GetManifestResourceNames();
         var expected=new HashSet<string>(new[]{"ClaudeDesktopProtection.exe","ClaudeLink.exe","Common.ps1","Enable.ps1","Repair.ps1","Disable.ps1","Open.ps1","DesktopLifecycle.ps1","Status.ps1","Filter.dll","Firefox-policies.json","relay.cjs","UserSetup.ps1","Watch.ps1","Manage-WebLinks.ps1","ClaudeWebLinks.exe"});
-        if(resources.Contains("Payload.ClaudeDesktop.ico"))expected.Add("ClaudeDesktop.ico");
+        expected.Add("ClaudeDesktop.ico");
+        expected.Add("ProtectedFirefox.ico");
         Check(resources.Length==expected.Count+1 && resources.Contains("Hashes") && expected.All(x=>resources.Contains("Payload."+x)),"allowlisted payload only");
         using(var sr=new StreamReader(a.GetManifestResourceStream("Hashes"))){
             for(string line;(line=sr.ReadLine())!=null;){

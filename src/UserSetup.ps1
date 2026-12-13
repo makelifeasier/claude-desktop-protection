@@ -66,6 +66,10 @@ try{
         }
         if((Get-RegValue $cmd '') -eq $handler){throw 'ProtocolStillOwned'}
         if(Test-Path -LiteralPath $receipt){[IO.File]::Delete($receipt)}
+        if(Test-Path -LiteralPath (Join-Path $UserRoot 'CageTun\guarded-cage.yaml')){
+            Initialize-Guard
+            Restore-DefaultCage
+        }
         exit 0
     }
     Initialize-Guard

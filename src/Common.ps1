@@ -1,7 +1,7 @@
 ﻿# Runtime helpers. Import has no side effects and never starts the relay.
 $ErrorActionPreference='Stop'
 $script:Product='ClaudeDesktopProtection'
-$script:ProductVersion='1.0.0'
+$script:ProductVersion='1.0.4'
 $script:InstallDir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $Product
 $script:GuardRoot=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $Product
 $script:UserRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $Product
@@ -48,6 +48,8 @@ function Assert-GuardConfig($Config){
     if($Config.SchemaVersion -isnot [int] -and $Config.SchemaVersion -isnot [long]){throw 'InvalidConfig'}
     if($Config.SchemaVersion -ne 1 -or !$Config.OwnerSid -or !($Config.Strict -is [bool]) -or !($Config.Linked -is [bool])){throw 'InvalidConfig'}
     [void][Security.Principal.SecurityIdentifier]::new([string]$Config.OwnerSid)
+    if($null -ne $Config.CageTunInterface -and ($Config.CageTunInterface -isnot [string] -or
+        ($Config.CageTunInterface -and $Config.CageTunInterface -cnotmatch '^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,63}$'))){throw 'InvalidConfig'}
     foreach($n in 'RelayPort','CagePort','CheckSeconds','ValidSeconds','RecoveryMatches'){
         if($Config.$n -isnot [int] -and $Config.$n -isnot [long]){throw 'InvalidNumber'}
     }
@@ -290,7 +292,7 @@ function Assert-UrlBlocklistPolicy([string]$PolicyPath, [string]$BrowserName, [s
 
 function Start-GuardCageProxyIfNeeded([switch]$Rebind) {
     $listenerQuery = @{ State = 'Listen'; LocalAddress = '127.0.0.1'; LocalPort = $Config.CagePort; ErrorAction = 'SilentlyContinue' }
-    if (-not $Rebind -and (Get-NetTCPConnection @listenerQuery)) { return }
+    if (!$Config.CageTunInterface -and !$Rebind -and (Get-NetTCPConnection @listenerQuery)) { return }
     if (-not (Test-Path -LiteralPath $CageExecutable -PathType Leaf)) { throw 'The installed Cage CLI is missing.' }
 
     $lock = [Threading.Mutex]::new($false, 'Local\ClaudeDesktopProtection.CageProxyStart')
@@ -299,6 +301,10 @@ function Start-GuardCageProxyIfNeeded([switch]$Rebind) {
         try { $ownsLock = $lock.WaitOne([TimeSpan]::FromSeconds(15)) }
         catch [Threading.AbandonedMutexException] { $ownsLock = $true }
         if (-not $ownsLock) { throw 'Another guarded launcher is still starting Cage.' }
+        if ($Config.CageTunInterface) {
+            Start-GuardCageOnTun $listenerQuery
+            return
+        }
         if ($Rebind) { Assert-GuardRoute (Get-CageRoute) }
         elseif (Get-NetTCPConnection @listenerQuery) { return }
 
@@ -317,6 +323,100 @@ function Start-GuardCageProxyIfNeeded([switch]$Rebind) {
     }
 }
 
+function Assert-CageTunInterface {
+    $adapter=Get-NetAdapter -Name $Config.CageTunInterface -ErrorAction SilentlyContinue
+    if(!$adapter -or $adapter.Name -cne $Config.CageTunInterface -or $adapter.Status -ne 'Up' -or
+        $adapter.InterfaceDescription -notmatch '^(Meta|Mihomo|Clash|Wintun)' -or
+        !(Get-NetRoute -InterfaceIndex $adapter.ifIndex -DestinationPrefix '0.0.0.0/0','0.0.0.0/1' -ErrorAction SilentlyContinue)){
+        throw 'CageTunUnavailable'
+    }
+}
+
+function Start-GuardCageOnTun($Listener) {
+    if(Test-GuardAdministrator){throw 'OrdinaryUserRequired'}
+    Assert-CageTunInterface
+    $folder=Join-Path $UserRoot 'CageTun'
+    $file=Join-Path $folder 'guarded-cage.yaml'
+    Assert-NoLink $file
+    if(!(Get-NetTCPConnection @Listener)){
+        & $CageExecutable proxy-start *> $null
+        if($LASTEXITCODE -ne 0){throw 'CageUnavailable'}
+        $limit=[DateTime]::UtcNow.AddSeconds(7)
+        while(!(Get-NetTCPConnection @Listener) -and [DateTime]::UtcNow -lt $limit){Start-Sleep -Milliseconds 200}
+    }
+    $source=Get-CageRoute
+    if($source.file -ieq $file){
+        if((Get-GuardCageBinding $source) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
+        return
+    }
+    if(Test-Path -LiteralPath $LedgerFile){Assert-GuardRoute $source}
+    if(Get-Process -Name 'Cage','qemu-system-*' -ErrorAction SilentlyContinue){throw 'CloseManagedApp'}
+    $raw=[IO.File]::ReadAllText($source.file)
+    if((Get-FileHash -LiteralPath $source.file).Hash -ine $source.hash -or
+        [regex]::Matches($raw,'(?m)^interface-name:').Count -ne 1 -or
+        $raw -match '(?mi)^[ \t]+interface-name:|^(external-controller|external-controller-pipe|external-controller-tls|listeners|tunnels):' -or
+        $raw -notmatch '(?m)^bind-address:\s*[''"]?127\.0\.0\.1[''"]?[ \t]*\r?$' -or
+        $raw -notmatch '(?m)^allow-lan:\s*false[ \t]*\r?$'){throw 'CageTunConfigInvalid'}
+    $yaml=$raw -replace '(?m)^interface-name:[^\r\n]*',('interface-name: "'+$Config.CageTunInterface+'"') `
+        -replace '(?m)^external-controller-unix:[^\r\n]*\r?\n',''
+    if([regex]::Matches($yaml,'(?m)^log-level:').Count -ne 1){throw 'CageTunConfigInvalid'}
+    $yaml=$yaml -replace '(?m)^log-level:[^\r\n]*','log-level: silent'
+    if(!(Test-Path -LiteralPath $folder)){[void][IO.Directory]::CreateDirectory($folder)}
+    Assert-NoLink $file
+    [IO.File]::WriteAllText($file,$yaml,[Text.UTF8Encoding]::new($false))
+    & $CageExecutable proxy-stop *> $null
+    if($LASTEXITCODE -ne 0){throw 'CageUnavailable'}
+    $limit=[DateTime]::UtcNow.AddSeconds(5)
+    while((Get-NetTCPConnection @Listener) -and [DateTime]::UtcNow -lt $limit){Start-Sleep -Milliseconds 200}
+    if(Get-NetTCPConnection @Listener){throw 'CageListenerConflict'}
+    $stdout=Join-Path $folder 'cage.stdout'
+    $stderr=Join-Path $folder 'cage.stderr'
+    Assert-NoLink $stdout
+    Assert-NoLink $stderr
+    $worker=Start-Process -FilePath $Config.MihomoExe -ArgumentList ('-d "{0}" -f "{1}"' -f $folder,$file) `
+        -WorkingDirectory $folder -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    try{
+        $limit=[DateTime]::UtcNow.AddSeconds(7)
+        do {
+            if($worker.HasExited){throw 'CageUnavailable'}
+            if(Get-NetTCPConnection @Listener -OwningProcess $worker.Id){
+                $current=Get-CageRoute
+                if($current.digest -cne $source.digest -or (Get-GuardCageBinding $current) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
+                return
+            }
+            Start-Sleep -Milliseconds 200
+        }while([DateTime]::UtcNow -lt $limit)
+        throw 'CageUnavailable'
+    }catch{
+        if(!$worker.HasExited){$worker.Kill();[void]$worker.WaitForExit(3000)}
+        throw
+    }finally{$worker.Dispose()}
+}
+
+function Restore-DefaultCage {
+    $file=Join-Path $UserRoot 'CageTun\guarded-cage.yaml'
+    Assert-NoLink $file
+    if(!(Test-Path -LiteralPath $file)){return}
+    if(Get-NetTCPConnection -LocalPort $Config.CagePort -State Listen -ErrorAction SilentlyContinue){
+        $active=Get-CageRoute
+        if($active.file -ine $file){return}
+        $worker=Get-Process -Id $active.pid -ErrorAction SilentlyContinue
+        if($worker -and $worker.Path -ieq $Config.MihomoExe -and
+            $worker.StartTime.ToUniversalTime().Ticks -eq $active.startTicks){
+            Stop-Process -InputObject $worker
+            if(!$worker.WaitForExit(4000)){throw 'CageUnavailable'}
+        }
+    }
+    [IO.File]::Delete($file)
+    foreach($name in 'cage.stdout','cage.stderr'){
+        $path=Join-Path (Split-Path -Parent $file) $name
+        Assert-NoLink $path
+        [IO.File]::Delete($path)
+    }
+    & $CageExecutable proxy-start *> $null
+    if($LASTEXITCODE -ne 0){throw 'CageUnavailable'}
+}
+
 function Get-GuardCageBinding($Route) {
     $rawYaml = [IO.File]::ReadAllText($Route.file)
     $binding = [regex]::Match($rawYaml, '(?m)^interface-name: *([^\r\n]+)')
@@ -331,6 +431,7 @@ function Test-GuardAdapterHasIPv4Gateway([Net.NetworkInformation.NetworkInterfac
 }
 
 function Repair-GuardCageBinding([string]$Binding) {
+    if($Config.CageTunInterface){Assert-CageTunInterface;return $false}
     if (-not $Binding) { return $false }
     $interfaces = [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
     $previous = $interfaces | Where-Object Name -EQ $Binding | Select-Object -First 1
@@ -465,6 +566,13 @@ function Assert-GuardRoute($Route) {
     $l=Get-ManagedLedger
     if($Route.selection -cne $l.Selection -or $Route.digest -cne $l.Digest){throw 'RouteChanged'}
 }
+
+function Assert-ConfiguredCageBinding($Route) {
+    if($Config.CageTunInterface){
+        Assert-CageTunInterface
+        if((Get-GuardCageBinding $Route) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
+    }
+}
 function Assert-Dependencies {
     foreach($f in $Config.CageExe,$Config.MihomoExe,$Config.NodeExe,$LinkExe){
         if(!(Test-Path -LiteralPath $f -PathType Leaf)){throw 'DependencyChanged'}
@@ -539,7 +647,7 @@ function Assert-Protections([switch]$Fast) {
     if(!$Fast){Assert-GuardFiles $l}
     try{
         Import-GuardFilter
-        $verified=[DesktopProtectionFilter]::Verify([string[]]$l.Paths,[uint16]$RelayPort,$Config.NodeExe,$Config.MihomoExe,[uint16]$Config.CagePort)
+        $verified=[DesktopProtectionFilter]::Verify([string[]]$l.Paths,[uint16]$RelayPort,$Config.NodeExe,$Config.MihomoExe,[uint16]$Config.CagePort,$Config.CageExe)
     }catch{throw 'RuleReadbackFailed'}
     if(!$verified){throw 'RulesMissing'}
     try{Assert-DesktopPolicies}catch{throw 'DesktopPolicyChanged'}
@@ -556,6 +664,7 @@ function Get-GuardMonitorReply($Route,[string]$Review,[switch]$Fast){
     if(!$Fast){
         $actual=Get-CageRoute
         Assert-GuardRoute $actual
+        Assert-ConfiguredCageBinding $actual
         if($actual.pid -ne $Route.pid -or $actual.startTicks -ne $Route.startTicks -or $actual.hash -cne $Route.hash){throw 'RouteChanged'}
     }
     if(!(Test-GuardCageAlive $Route)){throw 'CageUnavailable'}
@@ -611,6 +720,7 @@ function Assert-RelayReady {
     Assert-Protections
     $route=Get-CageRoute
     Assert-GuardRoute $route
+    Assert-ConfiguredCageBinding $route
     $status=Get-RelayStatus
     Assert-RelaySnapshot $status $route
     return $status
@@ -621,7 +731,7 @@ function Assert-RelaySnapshot($status,$route) {
        [DateTimeOffset]::Parse($status.ValidUntilUtc) -gt [DateTimeOffset]::Parse($status.CheckedUtc).AddSeconds($Config.ValidSeconds) -or
        [DateTimeOffset]::Parse($status.ValidUntilUtc) -le [DateTimeOffset]::UtcNow){throw 'RouteNotReady'}
 }
-function Start-GuardMonitor {
+function Start-GuardMonitor([switch]$StartOnly,[switch]$DeferReadinessValidation) {
     $starter=$null
     if(Get-NetTCPConnection -LocalPort $RelayPort -State Listen -ErrorAction SilentlyContinue){
         if(!(Test-RelayOwner)){throw 'RelayPortConflict'}
@@ -629,9 +739,9 @@ function Start-GuardMonitor {
         $watch=Join-Path $InstallDir 'Watch.ps1'
         $starter=Start-Process -WindowStyle Hidden -FilePath $ShellExe -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"' -f $watch) -WorkingDirectory $InstallDir -PassThru
     }
+    if ($StartOnly) { return }
     $deadline=[DateTime]::UtcNow.AddSeconds([Math]::Min(180,$Config.CheckSeconds*$Config.RecoveryMatches+35))
-    do{
-        Start-Sleep -Milliseconds 650
+    while ([DateTime]::UtcNow -lt $deadline) {
         try{$s=Get-RelayStatus}catch{
             if($starter -and $starter.HasExited){
                 Assert-Protections
@@ -639,11 +749,18 @@ function Start-GuardMonitor {
                 Assert-GuardRoute $actual
                 throw 'MonitorStartFailed'
             }
+            Start-Sleep -Milliseconds 250
             continue
         }
-        if($s.State -eq 'Ready'){return (Assert-RelayReady)}
-        if($s.State -in 'Fault','Isolated' -and $s.Reason -ne 'Recovering'){throw $s.Reason}
-    }while([DateTime]::UtcNow -lt $deadline)
+        if($s.State -eq 'Ready'){
+            if ($DeferReadinessValidation) { return $s }
+            return (Assert-RelayReady)
+        }
+        # A previous timeout is a live isolation state. Give the existing monitor
+        # time to retry, while continuing to fail closed until it attests Ready.
+        if ($s.State -eq 'Fault' -or ($s.State -eq 'Isolated' -and $s.Reason -notin 'ProbeTimeout','Recovering','Expired')) { throw $s.Reason }
+        Start-Sleep -Milliseconds 250
+    }
     throw 'VerificationTimedOut'
 }
 function Stop-GuardMonitor {

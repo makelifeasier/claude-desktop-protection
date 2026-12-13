@@ -15,7 +15,7 @@ public static class DesktopProtectionFilter
     private const uint DaclInformation = 4;
     private const int ReadFilter = 0x80;
     private static ushort RelayPort;
-    private const string Reservation = "@relay", Upstream = "@cage";
+    private const string Reservation = "@relay", Upstream = "@cage", UpstreamStarter = "@cage-starter";
     private static readonly Guid ListenV6 = new Guid("7ac9de24-17dd-4814-b4bd-a9fbc95a321b");
     private static readonly Guid LocalPort = new Guid("0c1ba1af-5765-453f-af22-a8f791ac775b");
     private static readonly Guid ListenV4 = new Guid("88bb5dad-76d7-4227-9c71-df0a3ed7be7e");
@@ -125,8 +125,12 @@ public static class DesktopProtectionFilter
     private const string Family = "Claude_pzs8sxrjxfjjc";
     [DllImport("fwpuclnt.dll")] private static extern uint FwpmSubLayerDeleteByKey0(IntPtr engine, ref Guid key);
 
-    private static bool IsListener(string identity) { return identity == Reservation || identity == Upstream; }
-    private static int Count(string identity) { return Rules.Length; }
+    private static bool IsListener(string identity) { return identity == Reservation || identity == Upstream || identity == UpstreamStarter; }
+    private static int Count(string identity) { return identity == UpstreamStarter ? 2 : Rules.Length; }
+    private static bool IsListenerPermit(string identity, int i)
+    {
+        return IsListener(identity) && (identity == UpstreamStarter || i % 2 == 0);
+    }
 
     private static void WithApp(string path, System.Action<Condition> action)
     {
@@ -154,13 +158,13 @@ public static class DesktopProtectionFilter
             Guid layer = legacy ? LegacyKey : SublayerKey;
             for (int i = 0; i < 4; i++) if (Exists(engine, Key(layer, Family, i))) return true;
             if (!legacy) for (int i = 0; i < 4; i++)
-                if (Exists(engine, Key(Reservation, i)) || Exists(engine, Key(Upstream, i))) return true;
+                if (Exists(engine, Key(Reservation, i)) || Exists(engine, Key(Upstream, i)) || (i < Count(UpstreamStarter) && Exists(engine, Key(UpstreamStarter, i)))) return true;
             return false;
         }
         finally { FwpmEngineClose0(engine); }
     }
 
-    public static void Replace(string[] paths, string[] retained, string node, ushort port, string mihomo, ushort cagePort, string owner)
+    public static void Replace(string[] paths, string[] retained, string node, ushort port, string mihomo, ushort cagePort, string cageStarter, string owner)
     {
         if (!IncludesDesktop(paths) || port < 1024 || cagePort < 1024 || port == cagePort) throw new ArgumentException("Invalid guard manifest.");
         var sid = new SecurityIdentifier(owner);
@@ -176,6 +180,9 @@ public static class DesktopProtectionFilter
             finally { FreeSid(package); }
             WithApp(node, delegate(Condition id) { AddRules(engine, Reservation, id, port); });
             WithApp(mihomo, delegate(Condition id) { AddRules(engine, Upstream, id, cagePort); });
+            // Cage probes this port before starting its bundled core. Allow just
+            // its configured executable while the existing catch-all block stays.
+            WithApp(cageStarter, delegate(Condition id) { AddRules(engine, UpstreamStarter, id, cagePort); });
         });
         IntPtr access = Open();
         try
@@ -184,6 +191,7 @@ public static class DesktopProtectionFilter
             GrantRead(access, Family, sid);
             GrantRead(access, Reservation, sid);
             GrantRead(access, Upstream, sid);
+            GrantRead(access, UpstreamStarter, sid);
         }
         finally { FwpmEngineClose0(access); }
     }
@@ -194,7 +202,7 @@ public static class DesktopProtectionFilter
             String.Equals(System.IO.Path.GetFileName(path), "Claude.exe", StringComparison.OrdinalIgnoreCase));
     }
 
-    public static bool Verify(string[] paths, ushort port, string node, string mihomo, ushort cagePort)
+    public static bool Verify(string[] paths, ushort port, string node, string mihomo, ushort cagePort, string cageStarter)
     {
         RelayPort = port;
         IntPtr engine = Open();
@@ -211,6 +219,7 @@ public static class DesktopProtectionFilter
             bool valid = true;
             WithApp(node, delegate(Condition id) { valid &= HasRules(engine, Reservation, id, port); });
             WithApp(mihomo, delegate(Condition id) { valid &= HasRules(engine, Upstream, id, cagePort); });
+            WithApp(cageStarter, delegate(Condition id) { valid &= HasRules(engine, UpstreamStarter, id, cagePort); });
             foreach (string path in paths)
                 WithApp(path, delegate(Condition id) { valid &= HasRules(engine, path, id, 0); });
             return valid;
@@ -237,6 +246,7 @@ public static class DesktopProtectionFilter
             RemoveRules(engine, Family);
             RemoveRules(engine, Reservation);
             RemoveRules(engine, Upstream);
+            RemoveRules(engine, UpstreamStarter);
             Guid layer = SublayerKey;
             uint removed = FwpmSubLayerDeleteByKey0(engine, ref layer);
             if (removed != 0x80320007) Check(removed, "Remove empty guard sublayer");
@@ -297,6 +307,7 @@ public static class DesktopProtectionFilter
         if (IsListener(identity))
         {
             Condition local = Match(LocalPort, 0, 2, new IntPtr(port));
+            if (identity == UpstreamStarter) return new[] { new[] { owner, local }, new[] { owner, local } };
             return new[] { new[] { owner, local }, new[] { local }, new[] { owner, local }, new[] { local } };
         }
         // WFP represents IPv4 addresses as host-order UINT32 values.
@@ -310,6 +321,7 @@ public static class DesktopProtectionFilter
 
     private static Guid Layer(string identity, int i)
     {
+        if (identity == UpstreamStarter) return i == 0 ? ListenV4 : ListenV6;
         if (IsListener(identity)) return i < 2 ? ListenV4 : ListenV6;
         return i == 3 ? ConnectV6 : ConnectV4;
     }
@@ -336,8 +348,9 @@ public static class DesktopProtectionFilter
             };
             if (IsListener(identity))
             {
-                filter.Weight = new Value { Type = 1, Data = new IntPtr(rule % 2 == 0 ? 15 : 14) };
-                if (rule % 2 == 0) filter.Action.Type = 0x1002; // soft permit for the configured listener image
+                bool permit = IsListenerPermit(identity, rule);
+                filter.Weight = new Value { Type = 1, Data = new IntPtr(permit ? 15 : 14) };
+                if (permit) filter.Action.Type = 0x1002; // soft permit for the configured listener image
             }
             Check(FwpmFilterAdd0(engine, ref filter, IntPtr.Zero, IntPtr.Zero), "Add " + Rules[rule]);
         }
@@ -379,9 +392,10 @@ public static class DesktopProtectionFilter
             try
             {
                 var f = (Filter)Marshal.PtrToStructure(filter, typeof(Filter));
-                bool allow = IsListener(identity) && i % 2 == 0;
+                bool allow = IsListenerPermit(identity, i);
                 if (f.Sublayer != SublayerKey || (f.Flags & Persistent) == 0 || (f.Flags & 0x20) != 0 ||
                     f.Action.Type != (allow ? 0x1002u : Block) || f.Layer != Layer(identity, i) ||
+                    (IsListener(identity) && (f.Weight.Type != 1 || f.Weight.Data.ToInt64() != (allow ? 15 : 14))) ||
                     f.ConditionCount != definition[i].Length || f.Conditions == IntPtr.Zero) return false;
                 foreach (var required in definition[i])
                 {

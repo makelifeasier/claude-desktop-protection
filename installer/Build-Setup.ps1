@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$')][string]$Version = '1.0.0'
+    [ValidatePattern('^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$')][string]$Version = '1.0.4'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,13 +41,14 @@ $files += 'Filter.dll'
 $panel = 'ClaudeDesktopProtection.exe'
 $link = 'ClaudeLink.exe'
 $web = 'ClaudeWebLinks.exe'
-$icon = Join-Path $code 'ClaudeDesktop.ico'
-$iconArgs = @()
-if (Test-Path -LiteralPath $icon -PathType Leaf) {
-    $iconArgs = @("/win32icon:$icon")
-    Copy-Item -LiteralPath $icon -Destination $staging
-    $files += 'ClaudeDesktop.ico'
+$iconFolder = Join-Path $dest 'shortcut-icons'
+& (Join-Path $PSScriptRoot 'Build-Icons.ps1') -OutputDirectory $iconFolder
+foreach ($name in 'ClaudeDesktop.ico','ProtectedFirefox.ico') {
+    Copy-Item -LiteralPath (Join-Path $iconFolder $name) -Destination $staging
+    $files += $name
 }
+$icon = Join-Path $staging 'ClaudeDesktop.ico'
+$iconArgs = @("/win32icon:$icon")
 Invoke-CSharpBuild ($iconArgs + @("/out:$(Join-Path $staging $panel)",(Join-Path $code 'DesktopPanel.cs'),(Join-Path $code 'PanelView.cs')))
 Invoke-CSharpBuild ($iconArgs + @("/out:$(Join-Path $staging $link)",(Join-Path $code 'ClaudeLink.cs')))
 Invoke-CSharpBuild ($iconArgs + @("/out:$(Join-Path $staging $web)",(Join-Path $code 'WebLinks.cs')))

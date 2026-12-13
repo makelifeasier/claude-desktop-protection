@@ -1,26 +1,38 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Desktop','Browser','Relay','Stop','Integration')][string]$App='Desktop',
-    [switch]$ReadLink,[switch]$ReportDesktopReady,[switch]$MigrationProbe)
+param([ValidateSet('Desktop','Browser','Relay','Stop','Integration','MaintenanceCheck')][string]$App='Desktop',
+    [switch]$ReadLink,[switch]$ReportDesktopReady,[switch]$MigrationProbe,[switch]$StartOnly)
 . (Join-Path $PSScriptRoot 'Common.ps1')
 $lock=$null
 try{
+    if($StartOnly -and ($App -ne 'Relay' -or $MigrationProbe)){throw 'InvalidRelayRequest'}
     if($App -eq 'Stop'){Stop-GuardMonitor;exit 0}
     Initialize-Guard
     $lock=Get-GuardLock
     $ledger=Get-ManagedLedger
     if($App -eq 'Browser' -and $GuardBrowser -notin $ledger.Paths){throw 'FirefoxNotInstalled'}
     if($ledger.LegacyPending -and !($MigrationProbe -and $App -eq 'Relay')){throw 'MigrationPending'}
+    if($App -eq 'MaintenanceCheck'){
+        # Read-only. The elevated removal path rechecks process state under its own guard lock.
+        Assert-AppClosed ([string[]]$ledger.Paths)
+        exit 0
+    }
     $link=$null
     if($ReadLink){
         $link=ConvertFrom-ProtectedLink ([Console]::ReadLine()) $App
+    }
+    if($StartOnly){
+        Assert-Protections -Fast
+        Start-GuardMonitor -StartOnly
+        'RELAY_CHECKING';exit 0
     }
     if($App -eq 'Integration'){
         $state=Assert-RelayReady
         if(([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($state.CheckedUtc)).TotalSeconds -gt 30){throw 'VerificationExpired'}
         $App='Desktop'
     }else{
-        Assert-Protections
-        $state=Start-GuardMonitor
+        # Application launches validate immediately before Process.Start.
+        # The monitor itself independently validates any newly started listener.
+        $state=Start-GuardMonitor -DeferReadinessValidation:($App -ne 'Relay')
     }
     if($App -eq 'Relay'){Write-Output 'RELAY_READY';exit 0}
     if($App -eq 'Browser'){
@@ -30,8 +42,8 @@ try{
         if(!(Test-Path -LiteralPath $profile)){[void](New-Item -ItemType Directory -Path $profile)}
         $null=Assert-RelayReady
         $url=if($link){$link}else{'https://claude.ai/'}
-        $browser=Start-Process -FilePath $GuardBrowser -ArgumentList ('-no-remote -profile "{0}" "{1}"' -f $profile,$url) -PassThru
-        if($browser.WaitForExit(2000)){
+        $browser=Start-Process -FilePath $GuardBrowser -ArgumentList ('-no-remote -profile "{0}" -new-window "{1}"' -f $profile,$url) -PassThru
+        if($browser.WaitForExit(300)){
             # Firefox can hand off to a new process and exit immediately.
             $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
             $pattern='(?:^|\s)-profile\s+"?'+[regex]::Escape($profile)+'"?(?:\s|$)'

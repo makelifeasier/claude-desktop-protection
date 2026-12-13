@@ -6,8 +6,8 @@ using System.Security.Principal;
 using System.Reflection;
 using System.Windows.Forms;
 
-[assembly: AssemblyFileVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyInformationalVersion("1.0.4")]
 
 internal static class ClaudeWebLinks
 {

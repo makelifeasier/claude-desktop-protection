@@ -18,6 +18,9 @@ internal static class Program {
     static string Unpack(string s) { return Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
     internal static readonly string[] Actions={"--install","--repair","--upgrade","--rollback","--uninstall","--check","--configure","--restore-config","--firefox-msi","--remove-firefox","--firefox","--configure-file"};
     internal static readonly string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),Install.Title+".lnk");
+    internal static readonly string DesktopDirectory=Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+    internal static readonly string[] DesktopNames={"Claude 桌面保护.lnk","专用 Firefox 保护.lnk"};
+    static readonly string[] DesktopIcons={"ClaudeDesktop.ico","ProtectedFirefox.ico"};
 
     [STAThread]
     static int Main(string[] args) {
@@ -95,7 +98,7 @@ internal static class Program {
         Receipt current=Install.Read();
         if(op!="--install"){
             Install.RequireOwner(current,Guard.Sid);
-            if(Browser.Changing(op) || op=="--uninstall")Browser.Preflight(op);
+            if(Browser.Changing(op) || op=="--uninstall" || Browser.Configuring(op))Browser.Preflight(op);
             if(op!="--repair"){
                 Install.CheckFiles(current,false);
                 if(op=="--uninstall" || op=="--remove-firefox"){
@@ -167,7 +170,7 @@ internal static class Program {
             Install.CheckFiles(current,op=="--repair");
             if(op=="--repair" || op=="--upgrade" || op=="--rollback") current.Accept(op,Release.Version,Guard.Hash(Install.Self));
             else Guard.Require(current.Files[Receipt.Setup]==Guard.Hash(Install.Self),"此操作需要与已安装版本完全匹配的安装器。");
-            if(Browser.Changing(op) || op=="--uninstall")Browser.Preflight(op);
+            if(Browser.Changing(op) || op=="--uninstall" || Browser.Configuring(op))Browser.Preflight(op);
             if(op!="--configure" && op!="--restore-config" && op!="--firefox-msi")Closed();
             if(op=="--uninstall"||op=="--remove-firefox")WebAssociations.CheckLoaded();
             if(op=="--uninstall"||op=="--upgrade"||op=="--rollback"||op=="--repair")
@@ -197,7 +200,7 @@ internal static class Program {
         Guard.Require(new[]{"--install","--upgrade","--repair","--rollback","--uninstall"}.Contains(op),"未知操作。");
         Deploy(current,op,owner);
     }
-    static void MakeShortcut(){
+    static void MakeShortcut(string path,string arguments="",string icon="",string description=""){
         string draft=Guard.RandomChild(Install.Root)+".lnk";
         var t=Type.GetTypeFromProgID("WScript.Shell",true);
         object shell=Activator.CreateInstance(t); object link=null;
@@ -207,10 +210,12 @@ internal static class Program {
             Action<string,string> property=(name,value)=>link.GetType().InvokeMember(name,System.Reflection.BindingFlags.SetProperty,null,link,new object[]{value});
             property("TargetPath",Install.InRoot("ClaudeDesktopProtection.exe"));
             property("WorkingDirectory",Install.Root);
-            property("Description",Install.Title);
+            property("Description",String.IsNullOrEmpty(description)?Install.Title:description);
+            if(!String.IsNullOrEmpty(arguments))property("Arguments",arguments);
+            if(!String.IsNullOrEmpty(icon))property("IconLocation",Install.InRoot(icon)+",0");
             link.GetType().InvokeMember("Save",flags,null,link,null);
             Guard.ProtectOwnedFile(draft);
-            File.Move(draft,Shortcut);
+            File.Move(draft,path);
         }finally{
             if(link!=null)Marshal.FinalReleaseComObject(link);
             Marshal.FinalReleaseComObject(shell);
@@ -220,6 +225,19 @@ internal static class Program {
     static void Deploy(Receipt old,string op,string owner) {
         bool remove=op=="--uninstall", fresh=old==null;
         bool createdRoot=false,createdData=false,createdShortcut=false,committed=false,registered=false;
+        var createdDesktop=new List<string>();
+        var removedDesktop=new Dictionary<string,string>();
+        Guard.Require(!String.IsNullOrEmpty(DesktopDirectory),"找不到 Windows 公用桌面。");
+        Guard.Trusted(DesktopDirectory,true);
+        using(var key=Registry.LocalMachine.OpenSubKey(Install.Key)) {
+            for(int i=0;i<DesktopNames.Length;i++){
+                string path=Path.Combine(DesktopDirectory,DesktopNames[i]);
+                if(!Guard.Exists(path))continue;
+                Guard.Trusted(path,false);
+                Guard.Require(!fresh && key!=null && Guard.Hash(path)==key.GetValue("DesktopShortcutSha256"+i) as string,
+                    "检测到同名桌面快捷方式。请保留并移出该快捷方式后再试。");
+            }
+        }
         if(!fresh && Guard.Exists(Shortcut)){
             Guard.Trusted(Shortcut,false);
             using(var k=Registry.LocalMachine.OpenSubKey(Install.Key)) {
@@ -232,6 +250,7 @@ internal static class Program {
         string stage=Guard.RandomChild(pf), backup=Guard.RandomChild(pf);
         var touched=Install.Manifest();
         touched.Add(Receipt.Setup,Guard.Hash(Install.Self));
+        var backupFiles=fresh?null:new Dictionary<string,string>(old.Files,Guard.Names);
         try {
             Guard.NewFolder(stage);
             Guard.NewFolder(backup);
@@ -250,14 +269,38 @@ internal static class Program {
                 if(!remove) {
                     Install.CheckFiles(next,false);
                     if(op=="--repair")Install.Inactive(Install.Root);
-                    if(!Guard.Exists(Shortcut)){MakeShortcut();createdShortcut=true;}
+                    if(!Guard.Exists(Shortcut)){MakeShortcut(Shortcut);createdShortcut=true;}
+                    for(int i=0;i<DesktopNames.Length;i++){
+                        string desktop=Path.Combine(DesktopDirectory,DesktopNames[i]);
+                        if(Guard.Exists(desktop))continue;
+                        MakeShortcut(desktop,i==1?"--browser":"",DesktopIcons[i],
+                            i==1?"通过专项保护打开专用 Firefox":"打开独立的 Claude 桌面保护面板");
+                        createdDesktop.Add(desktop);
+                    }
                 }
                 try{
+                    if(remove){
+                        for(int i=0;i<DesktopNames.Length;i++){
+                            string desktop=Path.Combine(DesktopDirectory,DesktopNames[i]);
+                            if(!Guard.Exists(desktop))continue;
+                            string backupName="owned-desktop-"+i+".lnk";
+                            string saved=Path.Combine(backup,backupName);
+                            string originalHash=Guard.Hash(desktop);
+                            using(var key=Registry.LocalMachine.OpenSubKey(Install.Key))
+                                Guard.Require(key!=null && originalHash==key.GetValue("DesktopShortcutSha256"+i) as string,
+                                    "桌面快捷方式已更改，未移除。");
+                            File.Move(desktop,saved);
+                            removedDesktop.Add(desktop,saved);
+                            backupFiles.Add(backupName,originalHash);
+                        }
+                    }
                     registered=true;
                     Install.Register(next);
                     if(remove && Guard.Exists(Shortcut))File.Delete(Shortcut);
                     txn.Commit(); committed=true;
                 }catch{
+                    foreach(var entry in removedDesktop)
+                        if(File.Exists(entry.Value))File.Move(entry.Value,entry.Key);
                     if(registered)Install.Register(old);
                     throw;
                 }
@@ -265,6 +308,7 @@ internal static class Program {
             if(remove)Guard.RemoveIfEmpty(Install.Root);
         } finally {
             if(!committed){
+                foreach(string path in createdDesktop)if(Guard.Exists(path))File.Delete(path);
                 if(createdShortcut && Guard.Exists(Shortcut))File.Delete(Shortcut);
                 if(createdRoot)Guard.RemoveIfEmpty(Install.Root);
                 if(createdData){
@@ -274,7 +318,7 @@ internal static class Program {
             }
             var issues=new List<string>();
             Install.CleanupStage(stage,touched,issues);
-            if(committed && !fresh)Install.CleanupStage(backup,old.Files,issues);
+            if(committed && !fresh)Install.CleanupStage(backup,backupFiles,issues);
             else Guard.RemoveIfEmpty(backup); // On a failed rollback keep all originals for recovery.
             if(committed && issues.Count!=0)
                 throw new IOException("主体操作已完成。部分受保护的临时文件未能清理，请保留并核实以下位置。\r\n"+String.Join("\r\n",issues));

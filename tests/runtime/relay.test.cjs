@@ -281,10 +281,18 @@ test('a timed out probe invalidates an outstanding review',async()=>{
   const f=await fixture('Match',{},false);
   await f.advance('Match',2000);
   await f.advance('Timeout',2000);
-  await f.advance('Timeout',3000);
+  await f.advance('Timeout',7500);
   f.reviewed(1);
   assert.equal((await f.connect()).destroyed,true);
   assert.equal(f.status().State,'Isolated');
+});
+test('the strict startup probe cannot forward new traffic while awaiting a slow observer',async()=>{
+  const f=await fixture('Timeout',{intervalMs:5000,validMs:10000});
+  assert.equal((await f.connect()).destroyed,true);
+  await f.advance('Timeout',7500);
+  assert.equal(f.status().State,'Isolated');
+  assert.equal(f.status().Reason,'ProbeTimeout');
+  assert.ok(f.requests.every(request=>request.path==='www.cloudflare.com:443'));
 });
 test('malformed configuration cannot start the listener',async()=>{
   for(const changes of [{ips:[],country:''},{recovery:1},{strict:'false'},{pid:0},{relayPort:policy.cagePort},{intervalMs:21000}]){

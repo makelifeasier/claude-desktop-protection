@@ -41,7 +41,8 @@ internal static class Wizard {
             Text(f,old==null?"安装 Claude Desktop Protection":"维护 Claude Desktop Protection",24,17,568,37,true);
             Text(f,"Windows x64    ·    安装包 "+Release.Version+(old==null?"":"    ·    已安装 "+old.Version),26,57,555,26);
             Text(f,Install.Root,26,87,555,28);
-            Text(f,LegacyWarning(),26,124,550,55).ForeColor=Accent;
+            var notice=Text(f,old==null?LegacyWarning():"维护前请先退出受管应用，并在保护面板停用保护。",26,124,550,55);
+            notice.ForeColor=Accent;
             var options=new List<KeyValuePair<string,string>>();
             Action<string,string> add=(op,desc)=>options.Add(new KeyValuePair<string,string>(op,desc));
             if(old==null)add("--install","独立安装");
@@ -53,7 +54,9 @@ internal static class Wizard {
                     add("--configure","配置代理与出口");
                     add("--repair","修复程序文件");
                     add("--restore-config","恢复上次配置");
-                    if(Browser.Inspect()!=BrowserState.DesktopOnly) add("--remove-firefox","移除专用 Firefox");
+                    var state=Browser.Inspect();
+                    notice.Text=Browser.Describe(state)+(Browser.ProtectionRecorded?"\r\n更改配置或维护 Firefox 前，请先在保护面板「停用保护」。":"");
+                    if(state!=BrowserState.DesktopOnly) add("--remove-firefox","移除专用 Firefox");
                     else add("--firefox","选装专用 Firefox");
                     add("--uninstall","卸载本项目");
                 }
@@ -79,6 +82,18 @@ internal static class Wizard {
     internal static int Firefox(){
         Install.RequireOwner(Install.Read(),Guard.Sid);
         Install.VerifyData();
+        var state=Browser.Inspect();
+        bool enabled=Browser.ProtectionRecorded;
+        if(state==BrowserState.Installed && (enabled || !Browser.PolicyBackup)) {
+            MessageBox.Show(Browser.InstalledAdvice(Discovery.Describe(Browser.Executable),enabled),Install.Title,
+                MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return 0;
+        }
+        if(enabled) {
+            MessageBox.Show(Browser.Describe(state)+"\r\n"+Browser.PauseAdvice("维护专用 Firefox"),Install.Title,
+                MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return 1223;
+        }
         Browser.Preflight("--firefox-msi");
         using(var f=new OpenFileDialog { Title="选择 Mozilla 签名的 Firefox ESR x64 离线安装包",Filter="Firefox ESR (*.msi)|*.msi",CheckFileExists=true }){
             if(f.ShowDialog()!=DialogResult.OK)return 1223;
@@ -113,6 +128,11 @@ internal static class Wizard {
         Install.RequireOwner(receipt,Guard.Sid);
         Install.CheckFiles(receipt,false);
         Install.VerifyData();
+        if(Browser.ProtectionRecorded) {
+            MessageBox.Show(Browser.PauseAdvice("更改配置"),Install.Title,MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return 1223;
+        }
+        Browser.Preflight("--configure");
         var cfg=Guard.Exists(Install.Config)?Settings.Load(Install.Config):Discovery.Scan();
         Guard.Require(cfg.OwnerSid==Guard.Sid,"仅可配置本人安装。");
         using(var f=Window("配置专项保护",724,559)){
@@ -141,8 +161,8 @@ internal static class Wizard {
             };
             ButtonOf(paths,"读取版本",143,312,113).Click+=delegate{refresh();};
             var state=Browser.Inspect();
-            Text(paths,state==BrowserState.Installed?"已选装专用 Firefox":state==BrowserState.DesktopOnly?
-                "仅桌面保护。保护网页和关联链接需选装 Firefox。":"浏览器安装不完整，请先在安装器中核实。",272,308,379,40);
+            Text(paths,state==BrowserState.Incomplete ? "缺少专用 Firefox 策略。保存配置时将重建策略。" :
+                Browser.Describe(state),272,308,379,40);
             var relay=Field(routes,"本地中继端口",cfg.RelayPort.ToString(),16,22,113);
             var cagePort=Field(routes,"Cage 监听端口",cfg.CagePort.ToString(),340,22,113);
             var route=Field(routes,"线路名（可选）",cfg.RouteName,16,73,476);
@@ -150,7 +170,8 @@ internal static class Wizard {
             Text(routes,"两位代码，例如 US。也可以只填出口 IP。",280,119,365,33);
             var ips=Field(routes,"预期出口 IP",String.Join(", ",cfg.ExpectedExitIps??new string[0]),16,171,476);
             Text(routes,"多个地址用英文逗号分隔。国家或地区和出口 IP 至少填一项。请按你的实际线路填写，不要在此粘贴订阅、账户或密码。",18,215,620,60);
-            Text(routes,"代理端口与中继端口必须不同。端口变更后请重新启用，等过滤规则、代理和出口全部通过检查再启动 Claude。",18,280,620,60).ForeColor=Accent;
+            var tunnel=Field(routes,"上游隧道网卡（可选）",cfg.CageTunInterface,16,280,148);
+            Text(routes,"例如 Meta。需使用支持 UDP 的上游。留空使用 Cage 默认网卡。",312,280,318,42);
             var strict=new CheckBox{Text="严格模式，持续检查出口",Checked=cfg.Strict,AutoSize=true,Location=new Point(18,24)};
             var link=new CheckBox{Text="启用与 Clash Kill Switch 的联动",Checked=cfg.Linked,AutoSize=true,Location=new Point(18,68)};
             checks.Controls.AddRange(new Control[]{strict,link});
@@ -169,6 +190,7 @@ internal static class Wizard {
                     cfg.ClaudeExe=claude.Text.Trim();cfg.CageExe=cage.Text.Trim();cfg.MihomoExe=core.Text.Trim();
                     cfg.NodeExe=node.Text.Trim();cfg.ClashGuardExe=linkedExe.Text.Trim();cfg.FirefoxExe=Browser.Executable;
                     cfg.CagePort=Number(cagePort);cfg.RelayPort=Number(relay);cfg.RouteName=route.Text.Trim();
+                    cfg.CageTunInterface=tunnel.Text.Trim();
                     cfg.ExpectedCountry=country.Text.Trim();cfg.ExpectedExitIps=ips.Text.Split(new[]{',',' ','，',';'},StringSplitOptions.RemoveEmptyEntries);
                     cfg.Strict=strict.Checked;cfg.Linked=link.Checked;cfg.CheckSeconds=Number(frequency);
                     cfg.ValidSeconds=Number(validity);cfg.RecoveryMatches=Number(recovery);

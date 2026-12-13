@@ -5,9 +5,27 @@ using System.Windows.Forms;
 internal sealed class PanelView : Form
 {
     public readonly Button OpenButton;
-    public readonly Button QuitButton;
-    public readonly Button SettingsButton, InstallButton, MigrateButton, EnableButton, DisableButton, BrowserButton, RelayButton;
+    public ToolStripMenuItem QuitItem, MigrateItem, RepairItem, FirefoxDetailsItem;
+    public readonly Button SettingsButton, EnableButton, DisableButton, BrowserButton;
     public readonly Label StatusLabel;
+    private readonly Label descriptionLabel;
+    private readonly TableLayoutPanel buttonRow = new TableLayoutPanel();
+
+    // Keep the panel itself active while actions are temporarily unavailable.
+    public void SetBusy(bool busy) { buttonRow.Enabled = !busy; }
+
+    public void ShowMaintenance(PanelMaintenance state,bool ready)
+    {
+        descriptionLabel.Text = state.Hint;
+        bool installed = state.Browser == PanelMaintenance.BrowserState.Installed;
+        BrowserButton.Text = installed ? "打开专用 Firefox" : state.ButtonText;
+        BrowserButton.AccessibleDescription = state.Hint;
+        BrowserButton.Enabled = !installed || (state.HasProtection && ready);
+        OpenButton.Enabled = state.HasProtection && ready;
+        EnableButton.Text = state.HasProtection ? "连接保护线路" : "启用保护";
+        DisableButton.Enabled = state.HasProtection || state.PendingRestore;
+        FirefoxDetailsItem.Visible = installed;
+    }
 
     private readonly Font titleFont;
     private readonly Font captionFont;
@@ -45,10 +63,8 @@ internal sealed class PanelView : Form
         Panel statusCard = new Panel();
         Label statusCaptionLabel = new Label();
         StatusLabel = new Label();
-        Label descriptionLabel = new Label();
-        TableLayoutPanel buttonRow = new TableLayoutPanel();
+        descriptionLabel = new Label();
         OpenButton = new Button();
-        QuitButton = new Button();
 
         SuspendLayout();
         statusCard.SuspendLayout();
@@ -118,48 +134,39 @@ internal sealed class PanelView : Form
         OpenButton.FlatAppearance.MouseOverBackColor = accentHover;
         OpenButton.FlatAppearance.MouseDownBackColor = accentDown;
 
-        QuitButton.Dock = DockStyle.Fill;
-        QuitButton.Margin = new Padding(6, 0, 0, 0);
-        QuitButton.Font = buttonFont;
-        QuitButton.Text = "完全退出";
-        QuitButton.TabIndex = 1;
-        QuitButton.FlatStyle = FlatStyle.Flat;
-        QuitButton.UseVisualStyleBackColor = false;
-        QuitButton.BackColor = secondaryBtnBack;
-        QuitButton.ForeColor = secondaryBtnText;
-        QuitButton.FlatAppearance.BorderSize = 1;
-        QuitButton.FlatAppearance.BorderColor = secondaryBtnBorder;
-        QuitButton.FlatAppearance.MouseOverBackColor = secondaryBtnHover;
-        QuitButton.FlatAppearance.MouseDownBackColor = secondaryBtnDown;
-
         buttonRow.Location = new Point(20, 208);
-        buttonRow.Size = new Size(336, 204);
+        buttonRow.Size = new Size(336, 123);
         buttonRow.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         buttonRow.ColumnCount = 2;
-        buttonRow.RowCount = 5;
+        buttonRow.RowCount = 3;
         buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
         buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-        for(int i=0;i<5;i++) buttonRow.RowStyles.Add(new RowStyle(SizeType.Percent,20F));
+        for(int i=0;i<3;i++) buttonRow.RowStyles.Add(new RowStyle(SizeType.Percent,100F/3F));
         buttonRow.BackColor = Color.Transparent;
         buttonRow.Controls.Add(OpenButton, 0, 0);
-        buttonRow.Controls.Add(QuitButton, 1, 4);
         Func<string,int,int,Button> add = (text,x,y) => {
             var button = new Button { Text=text, Dock=DockStyle.Fill, Font=buttonFont, FlatStyle=FlatStyle.System,
                 Margin=new Padding(x==0?0:6,4,x==0?6:0,0) };
             buttonRow.Controls.Add(button,x,y);
             return button;
         };
-        BrowserButton=add("专用 Firefox",1,0);
-        RelayButton=add("启动保护中继",0,1);
-        EnableButton=add("启用或修复保护",1,1);
-        SettingsButton=add("配置线路",0,2);
-        InstallButton=add("安装 Firefox",1,2);
-        MigrateButton=add("迁移旧版",0,3);
-        DisableButton=add("停用保护",1,3);
+        BrowserButton=add("打开专用 Firefox",1,0);
+        EnableButton=add("启用保护",0,1);
+        SettingsButton=add("配置线路",1,1);
+        DisableButton=add("停用保护",0,2);
+        var moreButton=add("更多操作",1,2);
+        var moreMenu=new ContextMenuStrip();
+        FirefoxDetailsItem=(ToolStripMenuItem)moreMenu.Items.Add("专用 Firefox 安装详情");
+        RepairItem=(ToolStripMenuItem)moreMenu.Items.Add("修复保护规则");
+        MigrateItem=(ToolStripMenuItem)moreMenu.Items.Add("从旧版迁移");
+        QuitItem=(ToolStripMenuItem)moreMenu.Items.Add("退出专项面板和中继");
+        moreButton.ContextMenuStrip=moreMenu;
+        moreButton.Click += (sender,args) => moreMenu.Show(moreButton,0,moreButton.Height);
+        moreButton.Disposed += (sender,args) => moreMenu.Dispose();
 
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(376, 430);
+        ClientSize = new Size(376, 350);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = true;
@@ -169,7 +176,6 @@ internal sealed class PanelView : Form
         ForeColor = primaryText;
         Font = bodyFont;
         Text = "Claude Desktop Protection";
-        AcceptButton = OpenButton;
 
         Controls.Add(titleLabel);
         Controls.Add(statusCard);

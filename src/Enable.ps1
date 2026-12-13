@@ -60,7 +60,7 @@ try{
         Assert-ClashCompatible $paths
         $retired=[string[]](Get-PreviousTargets $paths)
         Assert-AppClosed $retired
-        if(![DesktopProtectionFilter]::Verify($paths,[uint16]$RelayPort,$Config.NodeExe,$Config.MihomoExe,[uint16]$Config.CagePort)){throw 'RulesMissing'}
+        if(![DesktopProtectionFilter]::Verify($paths,[uint16]$RelayPort,$Config.NodeExe,$Config.MihomoExe,[uint16]$Config.CagePort,$Config.CageExe)){throw 'RulesMissing'}
         $route=Get-CageRoute
         Assert-GuardRoute $route
         $status=Get-RelayStatus
@@ -121,8 +121,8 @@ try{
         LegacyRetireStarted=[bool]$resume
         BrowserEnabled=$includeBrowser;PolicyHash=$null}
     Write-JsonAtomic $LedgerFile $ledger
-    [DesktopProtectionFilter]::Replace($paths,[string[]]$oldPaths,$Config.NodeExe,[uint16]$RelayPort,$Config.MihomoExe,[uint16]$Config.CagePort,$Config.OwnerSid)
-    if(![DesktopProtectionFilter]::Verify($paths,[uint16]$RelayPort,$Config.NodeExe,$Config.MihomoExe,[uint16]$Config.CagePort)){throw 'RuleReadbackFailed'}
+    [DesktopProtectionFilter]::Replace($paths,[string[]]$oldPaths,$Config.NodeExe,[uint16]$RelayPort,$Config.MihomoExe,[uint16]$Config.CagePort,$Config.CageExe,$Config.OwnerSid)
+    if(![DesktopProtectionFilter]::Verify($paths,[uint16]$RelayPort,$Config.NodeExe,$Config.MihomoExe,[uint16]$Config.CagePort,$Config.CageExe)){throw 'RuleReadbackFailed'}
     if($includeBrowser){$ledger.PolicyHash=Install-PrivatePolicy}
     $null=Test-GuardBrowser $ledger
     $actual=Get-CageRoute

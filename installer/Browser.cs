@@ -30,19 +30,54 @@ internal static class Browser {
     internal static bool Changing(string operation){
         return operation=="--firefox-msi" || operation=="--remove-firefox";
     }
+    internal static bool ProtectionRecorded { get { return Guard.Exists(Install.InData("protection.json")); } }
+    internal static bool PolicyBackup { get { return Guard.Exists(Install.InData("before-firefox.json")); } }
+
+    internal static bool Configuring(string op) {
+        return op=="--configure" || op=="--configure-file" || op=="--restore-config";
+    }
+
+    // This is guidance only. The elevated worker must still check WFP before writing.
+    internal static string PauseAdvice(string task) {
+        return "检测到专项保护记录。仅停止中继不会解除保护。\r\n\r\n如需"+task+
+            "，请先保存工作，退出 Claude 和专用 Firefox，再到保护面板选择「停用保护」。停用期间应用可能直连，请勿启动受管应用。"+
+            (task=="卸载程序"?"":"完成后请重新「启用或修复保护」。");
+    }
+    internal static string Describe(BrowserState state,string version) {
+        switch(state) {
+            case BrowserState.DesktopOnly: return "未安装专用 Firefox。仅使用桌面保护时无需安装。";
+            case BrowserState.Installed: return "已安装专用 Firefox"+(String.IsNullOrEmpty(version)?"":" "+version)+"。";
+            case BrowserState.Incomplete: return "专用 Firefox 组件不完整。请在维护向导中移除本项目的残余组件，再用官方 ESR x64 MSI 重新安装。";
+            default: return "浏览器目录或策略缺少归属记录。请先核对文件来源，勿覆盖、删除或接管现有文件。";
+        }
+    }
+    internal static string Describe(BrowserState state) {
+        return Describe(state,state==BrowserState.Installed ? Discovery.Describe(Executable) : "");
+    }
+    internal static string InstalledAdvice(string version,bool enabled) {
+        return Describe(BrowserState.Installed,version)+"无需重复安装。\r\n"+
+            (enabled ? "请在保护面板确认中继就绪，选择「打开专用 Firefox」。如需更换版本，请先停用保护，再从维护向导移除专用 Firefox。" :
+                       "请先在保护面板「启用或修复保护」，待中继就绪后选择「打开专用 Firefox」。如需更换版本，请在维护向导中移除专用 Firefox。");
+    }
     internal static void ConfirmMaintenance(string operation, BrowserState state, bool enabled, bool backup) {
-        Guard.Require(!enabled,"专项保护仍在生效或停用未完成。请先保存工作，在保护面板停用专项保护并确认规则已解除，再维护 Firefox。当前操作不会停用或更改规则。");
-        Guard.Require(!backup,"发现未恢复的专用 Firefox 策略备份。请先完成停用与原策略恢复，勿手动删除备份。");
-        Guard.Require(state!=BrowserState.Other,"检测到无归属凭据的浏览器或策略文件。已保留原文件，不会自动接管或移除。");
-        if(operation=="--firefox-msi")
-            Guard.Require(state==BrowserState.DesktopOnly,"专用 Firefox 已存在或部署不完整。请在维护向导中先移除本项目的浏览器组件。");
+        Guard.Require(!enabled,PauseAdvice(Configuring(operation)?"更改配置":operation=="--uninstall"?"卸载程序":"维护专用 Firefox"));
+        Guard.Require(!backup,"仍有未恢复的专用 Firefox 策略备份。请先在保护面板完成「停用保护」。若备份仍在，请保留备份并检查策略恢复情况，勿手动删除。");
+        if(state==BrowserState.Other)throw new InvalidOperationException(Describe(state,""));
+        if(operation=="--firefox-msi" && state!=BrowserState.DesktopOnly)
+            throw new InvalidOperationException(Describe(state,"")+(state==BrowserState.Installed?"无需重复安装。需要更换版本时，请先在维护向导中移除本项目的浏览器组件。":""));
         if(operation=="--remove-firefox")
             Guard.Require(state!=BrowserState.DesktopOnly,"此安装仅保护桌面，无需移除 Firefox。");
     }
     internal static void Preflight(string op) {
-        bool enabled=Guard.Exists(Install.InData("protection.json"));
-        if(enabled)ConfirmMaintenance(op,BrowserState.DesktopOnly,true,false);
-        ConfirmMaintenance(op,Inspect(),false,Guard.Exists(Install.InData("before-firefox.json")));
+        if(ProtectionRecorded)ConfirmMaintenance(op,BrowserState.DesktopOnly,true,false);
+        BrowserState state=Inspect();
+        ConfirmMaintenance(op,state,false,PolicyBackup);
+        if(Configuring(op)) {
+            // A missing policy may be safely recreated for a verified owned binary.
+            if(state==BrowserState.Incomplete && !Guard.Exists(Executable))
+                throw new InvalidOperationException(Describe(state));
+            if(state==BrowserState.Installed)CheckPolicy(PolicyFor(ConfiguredPort()));
+        }
     }
 
     // PowerShell input is constant. The untrusted name is passed as a data value, never interpolated into a command.

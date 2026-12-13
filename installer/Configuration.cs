@@ -25,6 +25,7 @@ internal sealed class Settings {
     public string RouteName {get;set;}
     public int RelayPort {get;set;}
     public int CagePort {get;set;}
+    public string CageTunInterface {get;set;}
     public string[] ExpectedExitIps {get;set;}
     public string ExpectedCountry {get;set;}
     public int CheckSeconds {get;set;}
@@ -33,7 +34,7 @@ internal sealed class Settings {
     public Settings() {
         SchemaVersion=1; OwnerSid=Guard.Sid; ClaudeExe=CageExe=MihomoExe=NodeExe=ClashGuardExe=RouteName=ExpectedCountry="";
         FirefoxExe=Browser.Executable; ExpectedExitIps=new string[0]; Strict=true;
-        RelayPort=18447; CagePort=17896; CheckSeconds=15; ValidSeconds=60; RecoveryMatches=2;
+        RelayPort=18447; CagePort=17896; CageTunInterface=""; CheckSeconds=15; ValidSeconds=60; RecoveryMatches=2;
     }
     internal static Settings Load(string path) {
         Guard.Require(new FileInfo(path).Length < 32768,"配置文件过大。");
@@ -49,6 +50,9 @@ internal sealed class Settings {
         ExpectedExitIps=ExpectedExitIps??new string[0];
         ExpectedCountry=(ExpectedCountry??"").Trim().ToUpperInvariant();
         RouteName=(RouteName??"").Trim();
+        CageTunInterface=(CageTunInterface??"").Trim();
+        Guard.Require(CageTunInterface.Length==0 || Regex.IsMatch(CageTunInterface,@"^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,63}$"),
+            "隧道网卡名称无效。可留空使用 Cage 默认线路。");
         Guard.Require(RouteName.Length<=128 && !RouteName.Any(Char.IsControl),"线路名称无效。");
         Guard.Require(ExpectedCountry.Length==0 || Regex.IsMatch(ExpectedCountry,"^[A-Z]{2}$"),"国家或地区请用两位英文代码。");
         Guard.Require(ExpectedExitIps.Length<=32 && (ExpectedCountry.Length==2 || ExpectedExitIps.Length>0),"至少指定一个出口 IP 或国家地区代码。");
@@ -114,7 +118,9 @@ internal sealed class Settings {
         Install.VerifyData();
         string stage = Guard.RandomChild(Install.Data);
         try {
-            Guard.WriteNew(stage,Install.Json.Serialize(this));
+            var fields=Install.Json.Deserialize<Dictionary<string,object>>(Install.Json.Serialize(this));
+            if(String.IsNullOrEmpty(CageTunInterface)) fields.Remove("CageTunInterface");
+            Guard.WriteNew(stage,Install.Json.Serialize(fields));
             Guard.Trusted(stage,false);
             if(Guard.Exists(Install.Config)) File.Replace(stage,Install.Config,Install.Backup,true);
             else File.Move(stage,Install.Config);
@@ -148,15 +154,28 @@ internal static class Discovery {
         }finally{Marshal.FreeHGlobal(memory);}
     }
     internal static void CheckCageOwner(int port,string expected) {
+        const string denied="权限不足，无法核实 Cage 监听进程。请用当前 Windows 账户以普通权限启动 ClaudeCage 及其 Mihomo 核心，再重试。请勿以管理员身份运行专项保护面板。";
+        const string unavailable="无法确认 Cage 监听进程。请检查 ClaudeCage 核心是否仍在运行，确认与面板使用同一账户和普通权限后重试。";
         try {
             using(var query=new ManagementObjectSearcher(@"root\StandardCimv2","SELECT LocalAddress,OwningProcess FROM MSFT_NetTCPConnection WHERE State=2 AND LocalPort="+port))
             using(var rows=query.Get()){
-                Guard.Require(rows.Count==1,"Cage 端口存在多个监听。");
-                foreach(ManagementObject row in rows)using(row)using(var p=Process.GetProcessById(Convert.ToInt32(row["OwningProcess"]))){
-                    Guard.Require((string)row["LocalAddress"]=="127.0.0.1" && Guard.Names.Equals(p.MainModule.FileName,expected),"Cage 端口不匹配。");
+                int count=rows.Count;
+                Guard.Require(count!=0,"Cage 监听已停止。请检查 ClaudeCage 核心与本地端口后重试。");
+                Guard.Require(count==1,"Cage 端口存在多个监听。请检查端口冲突，勿结束未知进程。");
+                foreach(ManagementObject row in rows)using(row){
+                    Guard.Require((string)row["LocalAddress"]=="127.0.0.1","Cage 端口未仅监听本机回环地址。请检查端口是否被其他程序占用。");
+                    using(var p=Process.GetProcessById(Convert.ToInt32(row["OwningProcess"]))){
+                        var module=p.MainModule;
+                        Guard.Require(module!=null,unavailable);
+                        Guard.Require(Guard.Names.Equals(module.FileName,expected),"Cage 端口的监听程序与所选 mihomo.exe 路径不符。请核对 ClaudeCage 的核心路径与端口。");
+                    }
                 }
             }
-        }catch(Exception){throw new InvalidOperationException("Cage 端口被占用或无法确认监听进程。请核对 Cage 的实际本地端口与 mihomo.exe 路径。");}
+        } catch(UnauthorizedAccessException) { throw new InvalidOperationException(denied); }
+        catch(System.ComponentModel.Win32Exception e) { throw new InvalidOperationException(e.NativeErrorCode==5?denied:unavailable); }
+        catch(ManagementException e) { throw new InvalidOperationException(e.ErrorCode==ManagementStatus.AccessDenied?denied:unavailable); }
+        catch(InvalidOperationException) { throw; }
+        catch(Exception) { throw new InvalidOperationException(unavailable); }
     }
     internal static string Describe(string file) {
         if(String.IsNullOrEmpty(file)||!Regex.IsMatch(file,@"^[A-Za-z]:\\")||!File.Exists(file))return "缺失";

@@ -110,11 +110,12 @@ function tunnel(plan, host, done) {
   return request;
 }
 
-function probe(plan) {
+function probe(plan, accepting) {
   const host = 'www.cloudflare.com';
   return new Promise(resolve => {
     let settled = false, secure, request;
-    const timer = setTimeout(() => finish('Timeout'), plan.strict ? 3000 : 7500);
+    // Cold connections can take longer while forwarding is already closed.
+    const timer = setTimeout(() => finish('Timeout'), plan.strict && accepting ? 3000 : 7500);
     function finish(result) {
       if (settled) return;
       settled = true;
@@ -254,7 +255,7 @@ function start(plan, lines) {
   }
   async function observe(){
     if(!healthy()) return;
-    const result = await probe(plan);
+    const result = await probe(plan, gate.accepting);
     if (!healthy()) return;
     gate.sample(result,performance.now());
     const cadence = plan.strict ? 2000 : Math.min(plan.intervalMs*2, plan.validMs/2, 20000);

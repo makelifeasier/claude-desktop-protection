@@ -243,6 +243,12 @@ internal static class Install
         if(r==null) {Registry.LocalMachine.DeleteSubKey(Key,false);return;}
         using(var k=Registry.LocalMachine.CreateSubKey(Key)){
             if(Guard.Exists(Program.Shortcut)) k.SetValue("ShortcutSha256",Guard.Hash(Program.Shortcut));
+            for(int i=0;i<Program.DesktopNames.Length;i++){
+                string path=Path.Combine(Program.DesktopDirectory,Program.DesktopNames[i]);
+                string key="DesktopShortcutSha256"+i;
+                if(Guard.Exists(path))k.SetValue(key,Guard.Hash(path));
+                else k.DeleteValue(key,false);
+            }
             k.SetValue("DisplayName",Title);
             k.SetValue("DisplayVersion",r.Version);
             k.SetValue("InstallLocation",Root);
@@ -358,7 +364,8 @@ internal static class Install
         var delayed=new HashSet<string>(Guard.Names);
         foreach(var item in manifest) {
             try {
-                Guard.Require(Receipt.SafeName(item.Key),"无效临时文件名。");
+                Guard.Require(Receipt.SafeName(item.Key) ||
+                    item.Key=="owned-desktop-0.lnk" || item.Key=="owned-desktop-1.lnk","无效临时文件名。");
                 string p=Path.Combine(dir,item.Key);
                 if(!Guard.Exists(p))continue;
                 verify(p);

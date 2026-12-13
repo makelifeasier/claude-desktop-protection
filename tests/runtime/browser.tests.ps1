@@ -10,10 +10,11 @@ class BrowserRuleFixture {
         if($old){return [BrowserRuleFixture]::Legacy}
         return [BrowserRuleFixture]::Rules.Length -gt 0
     }
-    static [void] Replace([string[]]$paths,[string[]]$old,[string]$node,[int]$port,[string]$proxy,[int]$cage,[string]$sid){
+    static [void] Replace([string[]]$paths,[string[]]$old,[string]$node,[int]$port,[string]$proxy,[int]$cage,[string]$starter,[string]$sid){
+        if ([IO.Path]::GetFileName($starter) -ne "cage.exe") { throw "Missing configured Cage startup identity" }
         [BrowserRuleFixture]::Rules = $paths
     }
-    static [bool] Verify([string[]]$paths,[int]$port,[string]$node,[string]$proxy,[int]$cage){
+    static [bool] Verify([string[]]$paths,[int]$port,[string]$node,[string]$proxy,[int]$cage,[string]$starter){
         return ($paths -join '|') -eq ([BrowserRuleFixture]::Rules -join '|')
     }
     static [void] Remove([string[]]$paths,[bool]$old){

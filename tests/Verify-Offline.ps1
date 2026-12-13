@@ -21,6 +21,7 @@ foreach ($name in 'ClaudeDesktopProtection.exe','ClaudeWebLinks.exe','Filter.dll
 Invoke-Check $ps @('-NoProfile','-NonInteractive','-File',"$PSScriptRoot\runtime\runtime.tests.ps1",'-Scratch',$scratch) 'runtime'
 Invoke-Check $ps @('-NoProfile','-NonInteractive','-File',"$PSScriptRoot\runtime\browser.tests.ps1",'-Scratch',$scratch) 'browser'
 Invoke-Check $ps @('-NoProfile','-NonInteractive','-File',"$PSScriptRoot\Test-WebLinks.ps1",'-Directory',$scratch) 'links'
+Invoke-Check $ps @('-NoProfile','-NonInteractive','-File',"$PSScriptRoot\runtime\panel.tests.ps1") 'panel'
 $node=(Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 Invoke-Check $node @('--test',"$PSScriptRoot\runtime\relay.test.cjs") 'relay'
 'ALL OFFLINE CHECKS PASSED'

@@ -25,10 +25,13 @@ function Invoke-GuardRelay($Route,$StopEvent){
         $inputPipe.Flush()
         $request=$child.StandardOutput.ReadLineAsync()
         $lastFull=[DateTime]::UtcNow
-        while(!$child.HasExited -and !$StopEvent.WaitOne(1300)){
+        while(!$child.HasExited){
+            $reviewSignal=([IAsyncResult]$request).AsyncWaitHandle
+            $signal=[Threading.WaitHandle]::WaitAny([Threading.WaitHandle[]]@($StopEvent,$reviewSignal),1300)
+            if($signal -eq 0 -or $StopEvent.WaitOne(0)){break}
             $review=$null
             if($request.IsCompleted){
-                $review=$request.Result
+                try{$review=$request.Result}finally{$request.Dispose()}
                 if(!$review){throw 'RelayResponseInvalid'}
                 $request=$child.StandardOutput.ReadLineAsync()
             }
