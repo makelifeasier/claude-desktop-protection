@@ -1,4 +1,4 @@
-# Claude Desktop Protection v1.0.0 运行时
+# Claude Desktop Protection v1.0.4 运行时
 
 ## 安装与首次启用
 
