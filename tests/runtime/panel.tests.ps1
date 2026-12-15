@@ -126,7 +126,7 @@ $monitor = $common.Find({
 $RelayPort = 19447
 $Config = @{CheckSeconds = 8; RecoveryMatches = 2}
 $script:readinessChecks = 0
-function Get-NetTCPConnection { $true }
+function Get-GuardListener { $true }
 function Test-RelayOwner { $true }
 function Get-RelayStatus { [pscustomobject]@{State = 'Ready'} }
 function Assert-RelayReady { $script:readinessChecks++; Get-RelayStatus }
@@ -139,3 +139,53 @@ function Get-RelayStatus { throw 'The background start must not wait for relay s
 Start-GuardMonitor -StartOnly
 if ($script:readinessChecks -ne 1) { throw 'The background start must leave readiness to the monitor.' }
 'PASS warm relay and background start checks'
+
+foreach($functionName in 'Get-GuardCageTcpNode','Assert-NoLink'){
+    $node=$common.Find({
+        param($definition)
+        $definition -is [Management.Automation.Language.FunctionDefinitionAst] -and $definition.Name -eq $functionName
+    }, $false)
+    . ([scriptblock]::Create($node.Extent.Text))
+}
+$UserRoot=Join-Path ([IO.Path]::GetTempPath()) ('cdp-tcp-test-'+[guid]::NewGuid().ToString('n'))
+[void][IO.Directory]::CreateDirectory($UserRoot)
+$inputFile=Join-Path $UserRoot 'CageTcpUpstream.json'
+try{
+    $fixture=@{server='192.0.2.4';port=443;uuid='af37a67f-5a8f-43cd-ad87-732e4a38e707'
+        servername='example.invalid';publicKey=('a'*43);shortId='a4';mlkem=$false;fingerprint='chrome'}
+    $fixture|ConvertTo-Json -Compress|Set-Content -LiteralPath $inputFile -Encoding ASCII
+    $Config.CageTcpUpstreamHash=(Get-FileHash -LiteralPath $inputFile).Hash
+    $out=Get-GuardCageTcpNode 'front01' $fixture.server
+    if($out -notmatch 'type: vless' -or $out -notmatch 'tls: true' -or
+        $out -notmatch 'network: tcp' -or $out -match 'skip-cert-verify|dialer-proxy'){throw 'Invalid TCP route format'}
+    foreach($failure in 'ChangedAddress','ChangedFile'){
+        $server='192.0.2.5'
+        if($failure -eq 'ChangedFile'){Add-Content -LiteralPath $inputFile -Value ' ';$server=$fixture.server}
+        try{Get-GuardCageTcpNode 'front01' $server;throw 'Unexpected pass'}
+        catch{if($_.Exception.Message -cne 'CageTcpUpstreamInvalid'){throw}}
+    }
+    'PASS sealed TCP hop, fixed address and verified encryption checks'
+}finally{
+    if(Test-Path -LiteralPath $inputFile){[IO.File]::Delete($inputFile)}
+    [IO.Directory]::Delete($UserRoot)
+}
+
+$lifecycle=[Management.Automation.Language.Parser]::ParseFile("$src\DesktopLifecycle.ps1",[ref]$null,[ref]$null)
+$nodes=$lifecycle.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Get-DedicatedFirefox','Close-DedicatedFirefox'},$false)
+if($nodes.Count -ne 2){throw 'Missing dedicated browser routines'}
+foreach($node in $nodes){. ([scriptblock]::Create($node.Extent.Text))}
+$GuardBrowser='X:\Fixture\Browser\firefox.exe'
+$session=4
+function New-FixtureWindow($Path,$SessionId,$Handle){
+ $window=[pscustomobject]@{Path=$Path;SessionId=$SessionId;MainWindowHandle=[IntPtr]$Handle;Closed=$false}
+ $window|Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {$this.Closed=$true;return $true}
+ return $window
+}
+$windows=@((New-FixtureWindow $GuardBrowser 4 7),(New-FixtureWindow $GuardBrowser 9 10),(New-FixtureWindow 'X:\Firefox\firefox.exe' 4 42))
+function Get-Process([string]$Name){
+ if($Name -ne 'firefox'){throw 'Unexpected process query'}
+ $windows|Where-Object {!$_.Closed}
+}
+Close-DedicatedFirefox
+if(!$windows[0].Closed -or $windows[1].Closed -or $windows[2].Closed){throw 'Browser scope changed'}
+'PASS only the dedicated Firefox in the current session was asked to close'

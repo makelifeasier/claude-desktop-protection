@@ -20,7 +20,7 @@ try{
             $ledger=Get-ManagedLedger
             $data.Enabled=$true
             if($ledger.LegacyPending){throw 'MigrationPending'}
-            if(!(Get-NetTCPConnection -State Listen -LocalPort $RelayPort -ErrorAction SilentlyContinue)){
+            if(!(Get-GuardListener $RelayPort)){
                 # Never infer that restrictions survived from a manifest and a closed port.
                 Assert-Protections
                 $data.State='NotRunning';$data.Reason='RelayStopped'

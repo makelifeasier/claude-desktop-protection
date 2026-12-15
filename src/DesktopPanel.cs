@@ -15,7 +15,7 @@ internal static class DesktopPanel
     const string Label = "Claude Desktop Protection";
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
     static readonly string Shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-    const string Unknown = "{\"SchemaVersion\":1,\"Product\":\"ClaudeDesktopProtection\",\"Version\":\"1.0.4\",\"State\":\"Unknown\",\"Reason\":\"ReadFailed\",\"Ready\":false,\"Enabled\":false,\"Linked\":false,\"ClashCompatible\":false,\"RelayPort\":0,\"CheckedUtc\":\"@utc@\",\"ValidUntilUtc\":null}";
+    const string Unknown = "{\"SchemaVersion\":1,\"Product\":\"ClaudeDesktopProtection\",\"Version\":\"1.0.8\",\"State\":\"Unknown\",\"Reason\":\"ReadFailed\",\"Ready\":false,\"Enabled\":false,\"Linked\":false,\"ClashCompatible\":false,\"RelayPort\":0,\"CheckedUtc\":\"@utc@\",\"ValidUntilUtc\":null}";
 
     [STAThread]
     static int Main(string[] args)
@@ -143,7 +143,10 @@ internal static class DesktopPanel
             case "CageListenerConflict": return "ClaudeCage 监听端口或核心路径不符，请检查“配置线路”。";
             case "CageTunUnavailable": return "指定的上游隧道网卡未就绪。请确认网卡有 IPv4 默认路由，上游代理支持 UDP。";
             case "CageTunConfigInvalid": return "当前 Cage 线路无法安全绑定到指定隧道。";
+            case "CageTcpUpstreamInvalid": return "专项 TCP 首跳未通过配置核验，保护仍阻断受管应用。";
             case "CloseDedicatedFirefox": return "请先关闭专用 Firefox，再打开此链接。";
+            case "BrowserStillRunning": return "请在专用 Firefox 中确认关闭窗口，保存工作后再试。";
+            case "RouteNotReady": return "线路正在重新核验，请稍后再试。";
             case "WrongUser": return "请使用配置专项保护的原 Windows 账户操作。";
             case "CloseManagedApp": return "请先退出 Claude、Cowork、专用 Firefox 和相关辅助进程，再重试。";
             case "OperationInProgress": return "正在安装或修改配置，请完成后重试。";
@@ -188,7 +191,7 @@ internal static class DesktopPanel
         switch (s.State)
         {
             case "Disabled": return s.Reason == "NotConfigured" ? "请先配置线路，再启用保护。" : "专项保护已停用。请点击“启用保护”。";
-            case "NotRunning": return "规则已保留。请点击“连接保护线路”。";
+            case "NotRunning": return "规则已保留。打开 Claude 或专用 Firefox 时会自动连接。";
             case "Ready": return "出口与规则已验证，可以安全启动。";
             case "Checking": return "正在验证，请稍候。";
             case "Isolated": return s.Reason == "ProbeTimeout"
@@ -258,48 +261,64 @@ internal static class DesktopPanel
         using (var tray = new NotifyIcon())
         {
             Action show = delegate { form.Show(); form.WindowState = FormWindowState.Normal; form.Activate(); };
-            bool busy = false, closing = false;
-            Snapshot latest = null;
+            bool busy = false, closing = false, refreshing = false;
+            int revision = 0;
             DateTime fastRefreshUntil = DateTime.MinValue;
-            Func<string> refresh = delegate {
-                latest = null;
-                latest = ReadSnapshot();
-                return Describe(latest);
+            Func<Task> refresh = async () => {
+                if (busy || refreshing || closing || !form.Visible) return;
+                refreshing = true;
+                int started = revision;
+                try
+                {
+                    Snapshot state = await Task.Run((Func<Snapshot>)ReadSnapshot);
+                    if (closing || form.IsDisposed || revision != started) return;
+                    form.StatusLabel.Text = Describe(state);
+                    form.ShowMaintenance(InspectMaintenance());
+                    if (DateTime.UtcNow >= fastRefreshUntil || state.State == "Ready" ||
+                        state.State == "Fault" || state.State == "Disabled")
+                        timer.Interval = 15000;
+                }
+                catch (Exception error)
+                {
+                    if (!closing && !form.IsDisposed && revision == started)
+                        form.StatusLabel.Text = error.GetBaseException().Message;
+                }
+                finally { refreshing = false; }
             };
             Action requestRefresh = delegate {
                 fastRefreshUntil = DateTime.UtcNow.AddSeconds(20);
                 timer.Interval = 1400;
             };
-            Func<Func<string>,bool,Task> run = async (operation, notify) =>
+            Func<Func<string>,string,Task> run = async (operation, progress) =>
             {
                 if (busy) return;
+                revision++;
                 busy = true;
+                form.StatusLabel.Text = progress;
                 form.SetBusy(true);
-                if (notify) form.StatusLabel.Text = "正在检查…";
                 try { form.StatusLabel.Text = await Task.Run(operation); }
                 catch (Exception e)
                 {
                     form.StatusLabel.Text = e.GetBaseException().Message;
-                    if (notify) MessageBox.Show(form,form.StatusLabel.Text,Label,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                    MessageBox.Show(form,form.StatusLabel.Text,Label,MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 }
                 finally
                 {
-                    form.ShowMaintenance(InspectMaintenance(),latest != null && latest.Ready);
+                    form.ShowMaintenance(InspectMaintenance());
                     form.SetBusy(false);
                     busy = false;
                 }
             };
-            form.ShowMaintenance(InspectMaintenance(), false);
+            form.ShowMaintenance(InspectMaintenance());
             Func<bool,bool,Task> enable = async (migrate,repair) =>
             {
                 if (busy) return;
                 if (!migrate && !repair && InspectMaintenance().HasProtection)
                 {
-                    latest = null;
                     await run(delegate {
                         RunScript("Open.ps1","-App Relay -StartOnly");
                         return "正在核验保护线路。就绪后可安全打开 Claude 或专用 Firefox。";
-                    },true);
+                    },"正在连接保护线路…");
                     requestRefresh();
                     return;
                 }
@@ -307,7 +326,6 @@ internal static class DesktopPanel
                     "将配置受管程序网络规则、Claude 链接和浏览器访问策略，并停用 Cowork 虚拟机功能。如已安装专用 Firefox，将同时保护它。请先退出受管应用。";
                 text += " 如 Cowork 服务仍在运行，将请求停止它。";
                 if (MessageBox.Show(form,text,Label,MessageBoxButtons.OKCancel,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
-                latest = null;
                 await run(delegate {
                     if (RunScript("DesktopLifecycle.ps1","-Action Status")=="COWORK_RUNNING")
                         RunScript("DesktopLifecycle.ps1","-Action Close");
@@ -324,11 +342,11 @@ internal static class DesktopPanel
                         RunScript("Enable.ps1","-CompleteMigration",true);
                         // Recheck the committed ledger and restart a stopped monitor before reporting success.
                         RunScript("Open.ps1","-App Relay");
-                        return refresh();
+                        return Describe();
                     }
                     RunScript("Open.ps1","-App Relay -StartOnly");
                     return "专项规则已启用。正在核验出口，就绪后才可打开受管应用。";
-                },true);
+                },"正在核对应用并启用保护…");
                 requestRefresh();
             };
 
@@ -336,7 +354,7 @@ internal static class DesktopPanel
             {
                 if (busy) return;
                 var state = InspectMaintenance();
-                form.ShowMaintenance(state,latest != null && latest.Ready);
+                form.ShowMaintenance(state);
                 if (!state.CanMaintain(firefox))
                 {
                     MessageBox.Show(form,state.Details,Label,MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -356,7 +374,7 @@ internal static class DesktopPanel
                     MaintenanceTool(); // Never disable protection for a missing setup tool.
                     PanelMaintenance.Continue(firefox,confirmed,InspectMaintenance,()=>DisableProtection(true),StartMaintenance);
                     return "完成向导后请启用保护，确认就绪再打开应用。";
-                },true);
+                },"正在打开配置向导…");
             };
             form.SettingsButton.Click += async (s,e) => await maintain(false);
             form.EnableButton.Click += async (s,e) => await enable(false,false);
@@ -367,33 +385,36 @@ internal static class DesktopPanel
                 if (InspectMaintenance().Browser != PanelMaintenance.BrowserState.Installed)
                     await maintain(true);
                 else
-                    await run(delegate { OpenBrowser(); return "已启动专用 Firefox。"; },true);
+                    await run(delegate { OpenBrowser(); return "已启动专用 Firefox。"; },"正在核验线路并打开专用 Firefox…");
             };
             form.FirefoxDetailsItem.Click += async (s,e) => await maintain(true);
-            form.OpenButton.Click += async (s,e) => await run(delegate { RunScript("Open.ps1","-App Desktop"); return "已请求安全启动 Claude。"; },true);
+            form.OpenButton.Click += async (s,e) => await run(delegate { RunScript("Open.ps1","-App Desktop"); return "已请求安全启动 Claude。"; },"正在核验线路并打开 Claude…");
             form.DisableButton.Click += async (s,e) =>
             {
                 if(MessageBox.Show(form,"请先退出受管应用。停用后将解除专项规则并恢复本账户策略，应用可直接联网。如专用浏览器策略已被修改，将保留当前策略及已有备份。",Label,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 await run(delegate {
                     DisableProtection(false);
                     return Describe();
-                },true);
+                },"正在停用专项保护…");
             };
-            EventHandler quit = async (s,e) =>
+            EventHandler closeApps = async (s,e) =>
             {
-                if (busy || MessageBox.Show(form,"将关闭 Claude 和 Cowork，停止专用中继。请保存任务并退出专用 Firefox。网络限制仍保留。",Label,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+                if (busy || MessageBox.Show(form,"将关闭 Claude、Cowork、专用 Firefox 和专项中继。请先保存工作。启动器、托盘和网络限制会保留。",Label,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 await run(delegate {
                     string ledger=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),Product,"protection.json");
-                    if (File.Exists(ledger))
-                    {
-                        try { RunScript("DesktopLifecycle.ps1","-Action Close"); }
-                        finally { RunScript("Open.ps1","-App Stop"); }
-                    }
-                    return "Stopped";
-                },true);
-                if (form.StatusLabel.Text=="Stopped"){ closing=true;form.Close(); }
+                    if (!File.Exists(ledger)) return "专项保护未启用。";
+                    RunScript("DesktopLifecycle.ps1","-Action CloseAll");
+                    RunScript("Open.ps1","-App Stop");
+                    return "应用和中继已退出。下次打开时会自动连接。";
+                },"正在退出应用和保护中继…");
             };
-            form.QuitItem.Click += quit;
+            EventHandler exitLauncher = (s,e) => {
+                if (busy) return;
+                closing = true;
+                form.Close();
+            };
+            form.QuitButton.Click += closeApps;
+            form.ExitLauncherItem.Click += exitLauncher;
             tray.Icon = icon ?? System.Drawing.SystemIcons.Shield;
             tray.Text = form.Text;
             tray.ContextMenuStrip = menu;
@@ -417,23 +438,19 @@ internal static class DesktopPanel
                             : "未完成网页登记或未能打开系统设置。请在 Windows 默认应用中检查当前关联。");
                     }
                     return remove ? "已解除网页分派登记。" : "已登记网页分派。请在系统设置中确认关联。";
-                },true);
+                },"正在更新网页关联…");
             };
             menu.Items.Add("配置网页关联",null,async (s,e)=>await webLinks(false));
             menu.Items.Add("解除网页关联",null,async (s,e)=>await webLinks(true));
-            menu.Items.Add("完全退出",null,quit);
+            menu.Items.Add("一键退出全部",null,closeApps);
+            menu.Items.Add("退出启动器",null,exitLauncher);
             tray.MouseClick += (s,e)=>{if(e.Button==MouseButtons.Left)show();};
             showTimer.Tick += (s,e)=>{ if(showRequested.WaitOne(0))show(); };
             tray.Visible=true;
             form.FormClosing += (s,e)=>{ if(!closing && e.CloseReason==CloseReason.UserClosing){ e.Cancel=true;form.Hide(); } };
-            timer.Tick += async (s,e)=>{
-                if (busy) return;
-                await run(refresh,false);
-                if (DateTime.UtcNow>=fastRefreshUntil ||
-                    (latest!=null && (latest.State=="Ready" || latest.State=="Fault" || latest.State=="Disabled")))
-                    timer.Interval=15000;
-            };
-            form.Shown += async (s,e)=>{ showTimer.Start(); await run(refresh,false);timer.Start(); };
+            timer.Tick += async (s,e)=>await refresh();
+            form.VisibleChanged += async (s,e)=>{ if(form.Visible) await refresh(); };
+            form.Shown += (s,e)=>{ showTimer.Start();timer.Start(); };
             Application.Run(form);
             tray.Visible=false;
         }

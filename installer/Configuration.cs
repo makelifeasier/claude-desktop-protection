@@ -26,6 +26,7 @@ internal sealed class Settings {
     public int RelayPort {get;set;}
     public int CagePort {get;set;}
     public string CageTunInterface {get;set;}
+    public string CageTcpUpstreamHash {get;set;}
     public string[] ExpectedExitIps {get;set;}
     public string ExpectedCountry {get;set;}
     public int CheckSeconds {get;set;}
@@ -34,7 +35,7 @@ internal sealed class Settings {
     public Settings() {
         SchemaVersion=1; OwnerSid=Guard.Sid; ClaudeExe=CageExe=MihomoExe=NodeExe=ClashGuardExe=RouteName=ExpectedCountry="";
         FirefoxExe=Browser.Executable; ExpectedExitIps=new string[0]; Strict=true;
-        RelayPort=18447; CagePort=17896; CageTunInterface=""; CheckSeconds=15; ValidSeconds=60; RecoveryMatches=2;
+        RelayPort=18447; CagePort=17896; CageTunInterface=CageTcpUpstreamHash=""; CheckSeconds=15; ValidSeconds=60; RecoveryMatches=2;
     }
     internal static Settings Load(string path) {
         Guard.Require(new FileInfo(path).Length < 32768,"配置文件过大。");
@@ -53,6 +54,9 @@ internal sealed class Settings {
         CageTunInterface=(CageTunInterface??"").Trim();
         Guard.Require(CageTunInterface.Length==0 || Regex.IsMatch(CageTunInterface,@"^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,63}$"),
             "隧道网卡名称无效。可留空使用 Cage 默认线路。");
+        CageTcpUpstreamHash=(CageTcpUpstreamHash??"").Trim();
+        Guard.Require(CageTcpUpstreamHash.Length==0 || (CageTunInterface.Length!=0 && Regex.IsMatch(CageTcpUpstreamHash,@"\A[0-9A-Fa-f]{64}\z")),
+            "专用 TCP 首跳校验值无效。");
         Guard.Require(RouteName.Length<=128 && !RouteName.Any(Char.IsControl),"线路名称无效。");
         Guard.Require(ExpectedCountry.Length==0 || Regex.IsMatch(ExpectedCountry,"^[A-Z]{2}$"),"国家或地区请用两位英文代码。");
         Guard.Require(ExpectedExitIps.Length<=32 && (ExpectedCountry.Length==2 || ExpectedExitIps.Length>0),"至少指定一个出口 IP 或国家地区代码。");
@@ -120,6 +124,7 @@ internal sealed class Settings {
         try {
             var fields=Install.Json.Deserialize<Dictionary<string,object>>(Install.Json.Serialize(this));
             if(String.IsNullOrEmpty(CageTunInterface)) fields.Remove("CageTunInterface");
+            if(String.IsNullOrEmpty(CageTcpUpstreamHash)) fields.Remove("CageTcpUpstreamHash");
             Guard.WriteNew(stage,Install.Json.Serialize(fields));
             Guard.Trusted(stage,false);
             if(Guard.Exists(Install.Config)) File.Replace(stage,Install.Config,Install.Backup,true);

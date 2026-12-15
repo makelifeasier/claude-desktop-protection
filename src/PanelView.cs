@@ -5,7 +5,8 @@ using System.Windows.Forms;
 internal sealed class PanelView : Form
 {
     public readonly Button OpenButton;
-    public ToolStripMenuItem QuitItem, MigrateItem, RepairItem, FirefoxDetailsItem;
+    public ToolStripMenuItem MigrateItem, RepairItem, FirefoxDetailsItem, ExitLauncherItem;
+    public readonly Button QuitButton;
     public readonly Button SettingsButton, EnableButton, DisableButton, BrowserButton;
     public readonly Label StatusLabel;
     private readonly Label descriptionLabel;
@@ -14,14 +15,15 @@ internal sealed class PanelView : Form
     // Keep the panel itself active while actions are temporarily unavailable.
     public void SetBusy(bool busy) { buttonRow.Enabled = !busy; }
 
-    public void ShowMaintenance(PanelMaintenance state,bool ready)
+    public void ShowMaintenance(PanelMaintenance state)
     {
         descriptionLabel.Text = state.Hint;
         bool installed = state.Browser == PanelMaintenance.BrowserState.Installed;
         BrowserButton.Text = installed ? "打开专用 Firefox" : state.ButtonText;
         BrowserButton.AccessibleDescription = state.Hint;
-        BrowserButton.Enabled = !installed || (state.HasProtection && ready);
-        OpenButton.Enabled = state.HasProtection && ready;
+        // Open.ps1 waits for the monitor, then verifies the live route before launch.
+        BrowserButton.Enabled = !installed || state.HasProtection;
+        OpenButton.Enabled = state.HasProtection;
         EnableButton.Text = state.HasProtection ? "连接保护线路" : "启用保护";
         DisableButton.Enabled = state.HasProtection || state.PendingRestore;
         FirefoxDetailsItem.Visible = installed;
@@ -135,13 +137,13 @@ internal sealed class PanelView : Form
         OpenButton.FlatAppearance.MouseDownBackColor = accentDown;
 
         buttonRow.Location = new Point(20, 208);
-        buttonRow.Size = new Size(336, 123);
+        buttonRow.Size = new Size(336, 164);
         buttonRow.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         buttonRow.ColumnCount = 2;
-        buttonRow.RowCount = 3;
+        buttonRow.RowCount = 4;
         buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
         buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-        for(int i=0;i<3;i++) buttonRow.RowStyles.Add(new RowStyle(SizeType.Percent,100F/3F));
+        for(int i=0;i<buttonRow.RowCount;i++) buttonRow.RowStyles.Add(new RowStyle(SizeType.Percent,100F/buttonRow.RowCount));
         buttonRow.BackColor = Color.Transparent;
         buttonRow.Controls.Add(OpenButton, 0, 0);
         Func<string,int,int,Button> add = (text,x,y) => {
@@ -159,14 +161,18 @@ internal sealed class PanelView : Form
         FirefoxDetailsItem=(ToolStripMenuItem)moreMenu.Items.Add("专用 Firefox 安装详情");
         RepairItem=(ToolStripMenuItem)moreMenu.Items.Add("修复保护规则");
         MigrateItem=(ToolStripMenuItem)moreMenu.Items.Add("从旧版迁移");
-        QuitItem=(ToolStripMenuItem)moreMenu.Items.Add("退出专项面板和中继");
+        ExitLauncherItem=(ToolStripMenuItem)moreMenu.Items.Add("退出启动器");
+        QuitButton=add("一键退出全部",0,3);
+        buttonRow.SetColumnSpan(QuitButton,2);
+        QuitButton.Margin=new Padding(0,4,0,0);
+        QuitButton.AccessibleDescription="关闭 Claude、Cowork、专用 Firefox 和中继，保留启动器、托盘和网络限制。";
         moreButton.ContextMenuStrip=moreMenu;
         moreButton.Click += (sender,args) => moreMenu.Show(moreButton,0,moreButton.Height);
         moreButton.Disposed += (sender,args) => moreMenu.Dispose();
 
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(376, 350);
+        ClientSize = new Size(376, 391);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = true;

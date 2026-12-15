@@ -191,6 +191,7 @@ internal static class Wizard {
                     cfg.NodeExe=node.Text.Trim();cfg.ClashGuardExe=linkedExe.Text.Trim();cfg.FirefoxExe=Browser.Executable;
                     cfg.CagePort=Number(cagePort);cfg.RelayPort=Number(relay);cfg.RouteName=route.Text.Trim();
                     cfg.CageTunInterface=tunnel.Text.Trim();
+                    if(String.IsNullOrEmpty(cfg.CageTunInterface)) cfg.CageTcpUpstreamHash="";
                     cfg.ExpectedCountry=country.Text.Trim();cfg.ExpectedExitIps=ips.Text.Split(new[]{',',' ','，',';'},StringSplitOptions.RemoveEmptyEntries);
                     cfg.Strict=strict.Checked;cfg.Linked=link.Checked;cfg.CheckSeconds=Number(frequency);
                     cfg.ValidSeconds=Number(validity);cfg.RecoveryMatches=Number(recovery);

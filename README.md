@@ -2,9 +2,9 @@
 
 官方永久免费。允许依照 GPLv3 收费再分发，第三方收费不代表官方。另一个独立项目见 [mihomo-kill-switch-windows](https://github.com/makelifeasier/mihomo-kill-switch-windows)。
 
-[下载安装包 v1.0.4](https://github.com/makelifeasier/claude-desktop-protection/releases/download/v1.0.4/Claude-Desktop-Protection-v1.0.4-win-x64-Setup.exe) · [校验值和源码](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.4) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
+[下载安装包 v1.0.8](https://github.com/makelifeasier/claude-desktop-protection/releases/download/v1.0.8/Claude-Desktop-Protection-v1.0.8-win-x64-Setup.exe) · [校验值和源码](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.8) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
 
-Windows 11 x64 正式版 **v1.0.4**。Windows 安装器尚无 Authenticode 签名。用于限制 Claude Desktop、相关辅助进程和可选专用浏览器的网络路径。项目可以单独使用。安装、迁移和卸载均独立于 Clash Kill Switch。
+Windows 11 x64 正式版 **v1.0.8**。Windows 安装器尚无 Authenticode 签名。用于限制 Claude Desktop、相关辅助进程和可选专用浏览器的网络路径。项目可以单独使用。安装、迁移和卸载均独立于 Clash Kill Switch。
 
 ## 先选择需要的功能
 
@@ -25,21 +25,28 @@ Windows 11 x64 正式版 **v1.0.4**。Windows 安装器尚无 Authenticode 签�
 3. 完全退出 Claude、专用 Firefox 和相关辅助进程，再启用保护。启用过程中已有连接可能继续传输。等面板确认规则、监听和出口都就绪后，使用专项启动入口打开应用。
 4. 如果旧版 NativeClaudeGuard 仍在工作，先保留原安装和配置，按[迁移步骤](docs/runtime.md)交接。普通安装不会自动停用旧保护。
 
+### 关闭应用和再次启动
+
+- 请先保存工作。「一键退出全部」关闭当前会话的 Claude、Cowork、专用 Firefox 和专项中继，保留启动器、托盘图标和网络限制。若 Firefox 提示确认关闭，请先完成确认。
+- 要关闭面板和托盘图标，请在「更多操作」或托盘菜单中选择「退出启动器」。若要解除专项网络限制，请单独选择「停用保护」。
+
 ### 修改已有配置和管理专用 Firefox
 
-v1.0.4 会显示已安装的专用 Firefox 版本。通过「更多操作」可查看安装详情。已安装时无需再次选择 MSI。尚未安装时，桌面保护仍可独立使用。
+面板会显示已安装的专用 Firefox 版本。通过「更多操作」可查看安装详情。已安装时无需再次选择 MSI。尚未安装时，桌面保护仍可独立使用。
 
-- 看到「规则已保留」时，已有线路可直接点「连接保护线路」，等面板确认就绪。
+- 看到「规则已保留」时，可直接点「打开 Claude」或「打开专用 Firefox」。启动器会先连接并核验线路。也可以点「连接保护线路」提前连接。
 - 修改线路前先退出 Claude、Cowork 和专用 Firefox。点击「配置线路」后，只有明确同意停用并通过检查才会进入维护。停用期间应用可能直连。即使取消向导也需重新启用保护。
 - 请用同一个 Windows 账户、普通权限启动 ClaudeCage、它的核心和专项面板。仅在需要安装、保存或变更规则时确认系统授权。权限不足时，向导可能无法核对正在监听端口的程序。
-- 如果要升级，请先关闭受管应用，在旧面板点「停用保护」，再点「完全退出」，运行新安装包并选择升级。保留浏览器目录和已有配置。
+- 升级前请保存工作并关闭受管应用，在旧面板点「停用保护」，再从托盘退出启动器。运行新安装包并选择升级，保留浏览器目录和已有配置。升级后重新启用保护。
 
-安装器在 Windows 公用桌面创建「Claude 桌面保护」与「专用 Firefox 保护」。前者打开独立面板，后者通过专项启动器打开已安装的专用 Firefox。Firefox 仍需单独部署，且只有专项保护与出口核验就绪才会启动浏览器。面板开启规则后会先显示出口核验进度，待核验通过后才开放启动按钮。
+安装器在 Windows 公用桌面创建「Claude Desktop Protection」与「Protected Firefox」。前者打开独立面板，后者通过专项启动器打开已安装的专用 Firefox。Firefox 仍需单独部署，且只有专项保护与出口核验就绪才会启动浏览器。面板开启规则后会先显示出口核验进度，待核验通过后才开放启动按钮。
 
 ### 使用已有网络隧道
 
 如果整机断线保护限制 Cage 连接物理网卡，可在专项保护的「配置线路」里填写已有的上游隧道网卡名称，例如 `Meta`。隧道应有 IPv4 默认路由，固定节点需支持 UDP，才能承载 Cage 的 Hysteria2 首跳。设置前请关闭 Cage 工作台、Claude 和专用 Firefox。专项会用 Cage 现有线路启动绑定到指定网卡的中继，沿用原来的首跳、住宅出口和出口核验。撤销专项后恢复 Cage 的默认启动方式。留空继续使用 Cage 自带的启动方式。
 
+
+已有独立 TCP 首跳配置的设备可以通过指定隧道使用同地址的 VLESS REALITY 首跳。配置须通过哈希校验。安装包不提供节点，也不会自动为仅支持 TCP 的线路创建配置。
 
 检查不通过时先查看面板的具体原因。出口核验是周期性的，线路改变与检测之间存在时间窗口。重启后持久规则可以继续阻断，需重新启动中继并通过检查才能恢复。移除规则会恢复相应应用的原有联网能力。
 

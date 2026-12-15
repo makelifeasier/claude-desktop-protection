@@ -1,4 +1,4 @@
-﻿param([ValidateSet('Status','Close')][string]$Action, [switch]$IncludeDesktopPath)
+﻿param([ValidateSet('Status','Close','CloseAll')][string]$Action, [switch]$IncludeDesktopPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Common.ps1')
 
@@ -19,6 +19,24 @@ function Get-AppProcesses {
             }
         }
         catch [InvalidOperationException] { }
+    }
+}
+
+function Get-DedicatedFirefox {
+    Get-Process -Name firefox -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $session -and $_.Path -ieq $GuardBrowser }
+}
+
+function Close-DedicatedFirefox {
+    foreach ($browser in @(Get-DedicatedFirefox)) {
+        try {
+            if ($browser.MainWindowHandle -ne [IntPtr]::Zero) { [void]$browser.CloseMainWindow() }
+        } catch [InvalidOperationException] { }
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (Get-DedicatedFirefox) {
+        if ($clock.Elapsed.TotalSeconds -ge 10) { throw 'BrowserStillRunning' }
+        Start-Sleep -Milliseconds 150
     }
 }
 
@@ -82,6 +100,7 @@ try {
         exit 0
     }
 
+    if ($Action -eq 'CloseAll') { Close-DedicatedFirefox }
     foreach ($process in @(Get-AppProcesses)) {
         try {
             if ($process.Path -eq $desktopExe -and $process.MainWindowHandle -ne [IntPtr]::Zero) {

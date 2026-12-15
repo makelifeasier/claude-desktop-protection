@@ -68,7 +68,7 @@ try{
     Reject {Assert-GuardConfig $config} 'InvalidConfig'
     $config=Read-Json $target
     $RelayPort=$config.RelayPort
-    function Get-NetTCPConnection { [pscustomobject]@{OwningProcess=123;LocalAddress='127.0.0.1'} }
+    function Get-GuardListener { [pscustomobject]@{OwningProcess=123;LocalAddress='127.0.0.1'} }
     $started=[DateTime]::UtcNow
     function Get-Process { [pscustomobject]@{Path=$Config.MihomoExe;StartTime=$started} }
     function Get-CimInstance { [pscustomobject]@{ProcessId=123;CommandLine=('-f "{0}"' -f $routeFile);ExecutablePath=$Config.MihomoExe} }
@@ -211,7 +211,7 @@ function Test-Path([string]$LiteralPath) {
     return $exists
 }
 $listening=$false
-function Get-NetTCPConnection {return $listening}
+function Get-GuardListener {return $listening}
 function Read-Snapshot {
     $line=@(& $status)
     Check ($line.Count -eq 1 -and $line[0] -notmatch '[\r\n]') 'one line status'

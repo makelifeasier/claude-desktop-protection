@@ -1,7 +1,7 @@
 ﻿# Runtime helpers. Import has no side effects and never starts the relay.
 $ErrorActionPreference='Stop'
 $script:Product='ClaudeDesktopProtection'
-$script:ProductVersion='1.0.4'
+$script:ProductVersion='1.0.8'
 $script:InstallDir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $Product
 $script:GuardRoot=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $Product
 $script:UserRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $Product
@@ -50,6 +50,8 @@ function Assert-GuardConfig($Config){
     [void][Security.Principal.SecurityIdentifier]::new([string]$Config.OwnerSid)
     if($null -ne $Config.CageTunInterface -and ($Config.CageTunInterface -isnot [string] -or
         ($Config.CageTunInterface -and $Config.CageTunInterface -cnotmatch '^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,63}$'))){throw 'InvalidConfig'}
+    if($Config.CageTcpUpstreamHash -and (!$Config.CageTunInterface -or
+        $Config.CageTcpUpstreamHash -isnot [string] -or $Config.CageTcpUpstreamHash -notmatch '^[0-9a-f]{64}\z')){throw 'InvalidConfig'}
     foreach($n in 'RelayPort','CagePort','CheckSeconds','ValidSeconds','RecoveryMatches'){
         if($Config.$n -isnot [int] -and $Config.$n -isnot [long]){throw 'InvalidNumber'}
     }
@@ -178,6 +180,11 @@ function Import-GuardFilter {
     }
 }
 
+function Get-GuardListener([uint16]$Port) {
+    Import-GuardFilter
+    [GuardTcpListener]::Find($Port)
+}
+
 function Test-GuardAdministrator {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -217,7 +224,7 @@ function Get-ClaudeDesktopHelperExecutables([string]$ClaudeExecutable) {
     $paths = [Collections.Generic.List[string]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $found = @(
-        Get-ChildItem -LiteralPath $resourcesDir -Recurse -File -ErrorAction SilentlyContinue |
+        Get-ChildItem -LiteralPath $resourcesDir -Filter '*.exe' -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -in $script:ClaudeHelperNames } |
             Sort-Object FullName |
             Select-Object -ExpandProperty FullName
@@ -332,6 +339,52 @@ function Assert-CageTunInterface {
     }
 }
 
+function Get-GuardRouteDigest([string]$Front,[string]$Final) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        $bytes=[Text.Encoding]::UTF8.GetBytes($Front.TrimEnd()+[char]10+$Final.TrimEnd())
+        return ([BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-','').ToLowerInvariant()
+    }finally{$sha.Dispose()}
+}
+
+function Get-GuardCageTcpNode([string]$Name,[string]$ExpectedServer='') {
+    $path=Join-Path $UserRoot 'CageTcpUpstream.json'
+    Assert-NoLink $path
+    if(!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -gt 4096){throw 'CageTcpUpstreamInvalid'}
+    $bytes=[IO.File]::ReadAllBytes($path)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-',''}finally{$sha.Dispose()}
+    if($hash -ine $Config.CageTcpUpstreamHash){throw 'CageTcpUpstreamInvalid'}
+    try{$node=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json}catch{throw 'CageTcpUpstreamInvalid'}
+    $addr=$null
+    if($Name -cnotmatch '^[a-z0-9]+\z' -or ![Net.IPAddress]::TryParse($node.server,[ref]$addr) -or
+        $addr.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or [Net.IPAddress]::IsLoopback($addr) -or
+        $addr.ToString() -cne $node.server -or ($ExpectedServer -and $node.server -cne $ExpectedServer) -or
+        $node.port -isnot [int] -or $node.port -lt 1 -or $node.port -gt 65535 -or
+        $node.uuid -cnotmatch '^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z' -or
+        $node.servername -notmatch '^[a-z0-9](?:[a-z0-9.-]{0,250}[a-z0-9])?\z' -or
+        $node.publicKey -cnotmatch '^[A-Za-z0-9_-]{43}\z' -or
+        $null -eq $node.shortId -or $node.shortId -notmatch '^(?:[0-9a-f]{2}){0,8}\z' -or
+        $node.mlkem -isnot [bool] -or $node.fingerprint -cnotmatch '^(chrome|firefox|safari|edge)\z'){throw 'CageTcpUpstreamInvalid'}
+    $mlkem=$node.mlkem.ToString().ToLowerInvariant()
+    @(
+        "name: $Name"
+        '      type: vless'
+        '      network: tcp'
+        '      tls: true'
+        '      udp: false'
+        "      server: $($node.server)"
+        "      port: $($node.port)"
+        "      uuid: $($node.uuid)"
+        "      servername: $($node.servername)"
+        "      client-fingerprint: $($node.fingerprint)"
+        '      reality-opts:'
+        "        public-key: $($node.publicKey)"
+        ('        short-id: "{0}"' -f $node.shortId)
+        "        support-x25519mlkem768: $mlkem"
+    ) -join [char]10
+}
+
 function Start-GuardCageOnTun($Listener) {
     if(Test-GuardAdministrator){throw 'OrdinaryUserRequired'}
     Assert-CageTunInterface
@@ -344,12 +397,12 @@ function Start-GuardCageOnTun($Listener) {
         $limit=[DateTime]::UtcNow.AddSeconds(7)
         while(!(Get-NetTCPConnection @Listener) -and [DateTime]::UtcNow -lt $limit){Start-Sleep -Milliseconds 200}
     }
-    $source=Get-CageRoute
+    $source=Get-CageRoute -IncludeProbeNodes
     if($source.file -ieq $file){
         if((Get-GuardCageBinding $source) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
         return
     }
-    if(Test-Path -LiteralPath $LedgerFile){Assert-GuardRoute $source}
+    $expectedDigest=$source.digest
     if(Get-Process -Name 'Cage','qemu-system-*' -ErrorAction SilentlyContinue){throw 'CloseManagedApp'}
     $raw=[IO.File]::ReadAllText($source.file)
     if((Get-FileHash -LiteralPath $source.file).Hash -ine $source.hash -or
@@ -361,6 +414,18 @@ function Start-GuardCageOnTun($Listener) {
         -replace '(?m)^external-controller-unix:[^\r\n]*\r?\n',''
     if([regex]::Matches($yaml,'(?m)^log-level:').Count -ne 1){throw 'CageTunConfigInvalid'}
     $yaml=$yaml -replace '(?m)^log-level:[^\r\n]*','log-level: silent'
+    if($Config.CageTcpUpstreamHash){
+        $yaml=$yaml -replace '\r\n',([string][char]10)
+        $first=$source.selection.Split('/')[0]
+        $server=[regex]::Match($source.frontNode,'(?m)^      server:[ \t]*["'']?([0-9.]+)["'']?[ \t]*$').Groups[1].Value
+        if(!$server -or !$yaml.Contains('    - '+$source.frontNode)){throw 'CageTcpUpstreamInvalid'}
+        $tcp=Get-GuardCageTcpNode $first $server
+        $yaml=$yaml.Replace(('    - '+$source.frontNode),('    - '+$tcp))
+        $expectedDigest=Get-GuardRouteDigest $tcp $source.finalNode
+    }
+    if(Test-Path -LiteralPath $LedgerFile){
+        Assert-GuardRoute @{selection=$source.selection;digest=$expectedDigest}
+    }
     if(!(Test-Path -LiteralPath $folder)){[void][IO.Directory]::CreateDirectory($folder)}
     Assert-NoLink $file
     [IO.File]::WriteAllText($file,$yaml,[Text.UTF8Encoding]::new($false))
@@ -381,7 +446,7 @@ function Start-GuardCageOnTun($Listener) {
             if($worker.HasExited){throw 'CageUnavailable'}
             if(Get-NetTCPConnection @Listener -OwningProcess $worker.Id){
                 $current=Get-CageRoute
-                if($current.digest -cne $source.digest -or (Get-GuardCageBinding $current) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
+                if($current.digest -cne $expectedDigest -or (Get-GuardCageBinding $current) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
                 return
             }
             Start-Sleep -Milliseconds 200
@@ -448,12 +513,12 @@ function Test-GuardCageAlive($Route) {
     if (-not $Route -or -not $Route.pid) { return $false }
     $proc = Get-Process -Id $Route.pid -ErrorAction SilentlyContinue
     if (-not $proc -or $proc.Path -ine $Config.MihomoExe -or $proc.StartTime.ToUniversalTime().Ticks -ne $Route.startTicks){return $false}
-    $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $Config.CagePort -ErrorAction SilentlyContinue)
+    $listeners=@(Get-GuardListener $Config.CagePort)
     return $listeners.Count -eq 1 -and $listeners[0].OwningProcess -eq $Route.pid -and $listeners[0].LocalAddress -eq '127.0.0.1'
 }
 
 function Get-CageRoute([switch]$IncludeProbeNodes) {
-    $listener = Get-NetTCPConnection -State Listen -LocalPort $Config.CagePort
+    $listener = Get-GuardListener $Config.CagePort
     if (@($listener).Count -ne 1 -or $listener.LocalAddress -ne '127.0.0.1'){throw 'CageListenerConflict'}
     $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
     $process = Get-Process -Id $listener.OwningProcess
@@ -504,25 +569,22 @@ function Get-CageRoute([switch]$IncludeProbeNodes) {
     if ($exit.Count -ne 1 -or $exit[0] -notmatch '(?m)^      type: http$') { throw 'Cage does not have one HTTP final exit.' }
     $dialer = [regex]::Match($exit[0], '(?m)^(?:      )?dialer-proxy: ([a-z0-9]+)$')
     if (-not $dialer.Success) { throw 'The Cage final exit is missing its relay.' }
-    $hysteria = @($nodeSections | Where-Object { $_ -match ('(?m)^(?:      )?name: ' + $dialer.Groups[1].Value + '$') })
-    if ($hysteria.Count -ne 1 -or $hysteria[0] -notmatch '(?m)^      type: hysteria2$' -or $hysteria[0] -match '(?m)^      dialer-proxy:') {
-        throw 'The Cage relay is not the expected Hysteria2 hop.'
-    }
-
+    $front = @($nodeSections | Where-Object { $_ -match ('(?m)^(?:      )?name: ' + $dialer.Groups[1].Value + '$') })
+    if ($front.Count -ne 1 -or $front[0] -match '(?m)^      dialer-proxy:'){throw 'The Cage relay is not the expected Hysteria2 hop.'}
+    $tcpWorker=$Config.CageTcpUpstreamHash -and $file -ieq (Join-Path $UserRoot 'CageTun\guarded-cage.yaml')
+    if($tcpWorker){
+        if($front[0].TrimEnd() -cne (Get-GuardCageTcpNode $dialer.Groups[1].Value)){throw 'CageTcpUpstreamInvalid'}
+    }elseif($front[0] -notmatch '(?m)^      type: hysteria2$'){throw 'The Cage relay is not the expected Hysteria2 hop.'}
     $sha = [Security.Cryptography.SHA256]::Create()
-    try {
-        $hash = ([BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
-        $transport = $hysteria[0].TrimEnd() + "`n" + $exit[0].TrimEnd()
-        $digest = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($transport))) -replace '-', '').ToLowerInvariant()
-    }
-    finally { $sha.Dispose() }
+    try{$hash=([BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()}finally{$sha.Dispose()}
+    $digest=Get-GuardRouteDigest $front[0] $exit[0]
     $route = @{
         pid = $owner.ProcessId; startTicks = $process.StartTime.ToUniversalTime().Ticks; file = $file; hash = $hash; auth = $auth
         selection = $dialer.Groups[1].Value + '/' + $group.Groups[1].Value
         digest = $digest
     }
     if ($IncludeProbeNodes) {
-        $route.frontNode = $hysteria[0].TrimEnd()
+        $route.frontNode = $front[0].TrimEnd()
         $route.finalNode = $exit[0].TrimEnd()
     }
     return $route
@@ -571,6 +633,7 @@ function Assert-ConfiguredCageBinding($Route) {
     if($Config.CageTunInterface){
         Assert-CageTunInterface
         if((Get-GuardCageBinding $Route) -cne $Config.CageTunInterface){throw 'CageTunConfigInvalid'}
+        if($Config.CageTcpUpstreamHash -and $Route.file -ine (Join-Path $UserRoot 'CageTun\guarded-cage.yaml')){throw 'CageTcpUpstreamInvalid'}
     }
 }
 function Assert-Dependencies {
@@ -693,7 +756,7 @@ function Invoke-GuardMonitorLoop($Route,$StopEvent) {
     }
 }
 function Test-RelayOwner {
-    $listen=@(Get-NetTCPConnection -LocalPort $RelayPort -State Listen -ErrorAction SilentlyContinue)
+    $listen=@(Get-GuardListener $RelayPort)
     if($listen.Count -ne 1 -or $listen[0].LocalAddress -ne '127.0.0.1'){return $false}
     $proc=Get-CimInstance Win32_Process -Filter "ProcessId=$($listen[0].OwningProcess)"
     $module=Join-Path $InstallDir 'relay.cjs'
@@ -716,14 +779,22 @@ function Get-RelayStatus {
     if($state.SchemaVersion -ne 1 -or $state.ConfigHash -cne $ConfigHash -or $state.State -notin @('Checking','Ready','Isolated','Fault') -or $state.Reason -cnotmatch '^[A-Za-z]{2,64}$'){throw 'RelayResponseInvalid'}
     return $state
 }
-function Assert-RelayReady {
-    Assert-Protections
-    $route=Get-CageRoute
-    Assert-GuardRoute $route
-    Assert-ConfiguredCageBinding $route
-    $status=Get-RelayStatus
-    Assert-RelaySnapshot $status $route
-    return $status
+function Assert-RelayReady([switch]$WaitForRecheck) {
+    $wait=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Assert-Protections
+        $route=Get-CageRoute
+        Assert-GuardRoute $route
+        Assert-ConfiguredCageBinding $route
+        $status=Get-RelayStatus
+        $rechecking=$status.State -eq 'Checking' -or
+            ($status.State -eq 'Isolated' -and $status.Reason -cin 'ProbeTimeout','Expired')
+        if(!$WaitForRecheck -or !$rechecking -or $wait.Elapsed.TotalSeconds -ge 10){
+            Assert-RelaySnapshot $status $route
+            return $status
+        }
+        Start-Sleep -Milliseconds 350
+    }while($true)
 }
 function Assert-RelaySnapshot($status,$route) {
     if($status.State -ne 'Ready' -or $status.CagePid -ne $route.pid -or $status.RouteHash -cne $route.hash -or
@@ -733,7 +804,7 @@ function Assert-RelaySnapshot($status,$route) {
 }
 function Start-GuardMonitor([switch]$StartOnly,[switch]$DeferReadinessValidation) {
     $starter=$null
-    if(Get-NetTCPConnection -LocalPort $RelayPort -State Listen -ErrorAction SilentlyContinue){
+    if(Get-GuardListener $RelayPort){
         if(!(Test-RelayOwner)){throw 'RelayPortConflict'}
     }else{
         $watch=Join-Path $InstallDir 'Watch.ps1'

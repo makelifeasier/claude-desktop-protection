@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$')][string]$Version = '1.0.4'
+    [ValidatePattern('^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$')][string]$Version = '1.0.8'
 )
 
 $ErrorActionPreference = 'Stop'

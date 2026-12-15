@@ -19,7 +19,8 @@ internal static class Program {
     internal static readonly string[] Actions={"--install","--repair","--upgrade","--rollback","--uninstall","--check","--configure","--restore-config","--firefox-msi","--remove-firefox","--firefox","--configure-file"};
     internal static readonly string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),Install.Title+".lnk");
     internal static readonly string DesktopDirectory=Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
-    internal static readonly string[] DesktopNames={"Claude 桌面保护.lnk","专用 Firefox 保护.lnk"};
+    internal static readonly string[] DesktopNames={"Claude Desktop Protection.lnk","Protected Firefox.lnk"};
+    static readonly string[] LegacyDesktopNames={"Claude 桌面保护.lnk","专用 Firefox 保护.lnk"};
     static readonly string[] DesktopIcons={"ClaudeDesktop.ico","ProtectedFirefox.ico"};
 
     [STAThread]
@@ -222,10 +223,24 @@ internal static class Program {
             if(File.Exists(draft))File.Delete(draft);
         }
     }
+    static bool MigrateDesktopShortcut(int index,string destination,Dictionary<string,string> renamed) {
+        string previous=Path.Combine(DesktopDirectory,LegacyDesktopNames[index]);
+        if(!Guard.Exists(previous))return false;
+        using(var key=Registry.LocalMachine.OpenSubKey(Install.Key)) {
+            string hash=key==null?null:key.GetValue("DesktopShortcutSha256"+index) as string;
+            if(String.IsNullOrEmpty(hash))return false;
+            Guard.Trusted(previous,false);
+            if(Guard.Hash(previous)!=hash)return false;
+        }
+        File.Move(previous,destination);
+        renamed.Add(destination,previous);
+        return true;
+    }
     static void Deploy(Receipt old,string op,string owner) {
         bool remove=op=="--uninstall", fresh=old==null;
         bool createdRoot=false,createdData=false,createdShortcut=false,committed=false,registered=false;
         var createdDesktop=new List<string>();
+        var renamedDesktop=new Dictionary<string,string>();
         var removedDesktop=new Dictionary<string,string>();
         Guard.Require(!String.IsNullOrEmpty(DesktopDirectory),"找不到 Windows 公用桌面。");
         Guard.Trusted(DesktopDirectory,true);
@@ -273,8 +288,9 @@ internal static class Program {
                     for(int i=0;i<DesktopNames.Length;i++){
                         string desktop=Path.Combine(DesktopDirectory,DesktopNames[i]);
                         if(Guard.Exists(desktop))continue;
+                        if(!fresh && MigrateDesktopShortcut(i,desktop,renamedDesktop))continue;
                         MakeShortcut(desktop,i==1?"--browser":"",DesktopIcons[i],
-                            i==1?"通过专项保护打开专用 Firefox":"打开独立的 Claude 桌面保护面板");
+                            i==1?"Open Protected Firefox":"Open Claude Desktop Protection");
                         createdDesktop.Add(desktop);
                     }
                 }
@@ -308,6 +324,8 @@ internal static class Program {
             if(remove)Guard.RemoveIfEmpty(Install.Root);
         } finally {
             if(!committed){
+                foreach(var entry in renamedDesktop)
+                    if(Guard.Exists(entry.Key))File.Move(entry.Key,entry.Value);
                 foreach(string path in createdDesktop)if(Guard.Exists(path))File.Delete(path);
                 if(createdShortcut && Guard.Exists(Shortcut))File.Delete(Shortcut);
                 if(createdRoot)Guard.RemoveIfEmpty(Install.Root);

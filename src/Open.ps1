@@ -40,7 +40,7 @@ try{
         $profile=Join-Path $UserRoot 'FirefoxProfile'
         Assert-NoLink $profile
         if(!(Test-Path -LiteralPath $profile)){[void](New-Item -ItemType Directory -Path $profile)}
-        $null=Assert-RelayReady
+        $null=Assert-RelayReady -WaitForRecheck
         $url=if($link){$link}else{'https://claude.ai/'}
         $browser=Start-Process -FilePath $GuardBrowser -ArgumentList ('-no-remote -profile "{0}" -new-window "{1}"' -f $profile,$url) -PassThru
         if($browser.WaitForExit(300)){
@@ -72,11 +72,13 @@ try{
     $options.UseShellExecute=$false
     foreach($variable in 'HTTP_PROXY','HTTPS_PROXY','ALL_PROXY'){$options.EnvironmentVariables[$variable]=$RelayUrl}
     $options.EnvironmentVariables['NO_PROXY']='localhost,127.0.0.1,::1'
-    $fresh=Assert-RelayReady
+    $fresh=Assert-RelayReady -WaitForRecheck
     if([DateTimeOffset]::UtcNow -gt [DateTimeOffset]::Parse($fresh.CheckedUtc).AddSeconds(30)){throw 'VerificationExpired'}
     if($claude -ine (Get-ClaudeExecutable)){throw 'ApplicationUpdated'}
     $desktop=[Diagnostics.Process]::Start($options)
-    if($desktop.WaitForExit(3000) -and (!$link -or !$open.Count -or $desktop.ExitCode -ne 0)){throw 'DesktopExited'}
+    # A deep link may be handed off. Keep the longer wait for callers that require confirmation.
+    $startupWait=if($link -or $ReportDesktopReady){3000}else{350}
+    if($desktop.WaitForExit($startupWait) -and (!$link -or !$open.Count -or $desktop.ExitCode -ne 0)){throw 'DesktopExited'}
     if($ReportDesktopReady){'CLAUDE_DESKTOP_READY'}
 }catch{
     $why=$_.Exception.GetBaseException().Message

@@ -5,6 +5,61 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
+// Read only TCP listeners. A second binding (including IPv6) must stay visible
+// so a caller requiring exactly one 127.0.0.1 listener can reject it.
+public sealed class GuardTcpListener
+{
+    public int OwningProcess { get; private set; }
+    public string LocalAddress { get; private set; }
+
+    private const int OwnerPidListener = 3;
+    private const int InsufficientBuffer = 122;
+
+    [DllImport("iphlpapi.dll")]
+    private static extern int GetExtendedTcpTable([Out] byte[] table, ref int size,
+        bool order, int family, int tableClass, int reserved);
+
+    public static GuardTcpListener[] Find(ushort port)
+    {
+        var matches = new System.Collections.Generic.List<GuardTcpListener>();
+        ReadFamily(System.Net.Sockets.AddressFamily.InterNetwork, port, matches);
+        ReadFamily(System.Net.Sockets.AddressFamily.InterNetworkV6, port, matches);
+        return matches.ToArray();
+    }
+
+    private static void ReadFamily(System.Net.Sockets.AddressFamily family, ushort port,
+        System.Collections.Generic.List<GuardTcpListener> matches)
+    {
+        bool ipv6 = family == System.Net.Sockets.AddressFamily.InterNetworkV6;
+        // MIB_TCPROW_OWNER_PID and MIB_TCP6ROW_OWNER_PID use different field orders.
+        int stride = ipv6 ? 56 : 24;
+        int size = 4096;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            var table = new byte[size];
+            int result = GetExtendedTcpTable(table, ref size, false, (int)family, OwnerPidListener, 0);
+            if (result == InsufficientBuffer) { size = checked(size + 4096); continue; }
+            if (result != 0) throw new System.ComponentModel.Win32Exception(result);
+            int count = BitConverter.ToInt32(table, 0);
+            if (count < 0 || count > (table.Length - 4) / stride)
+                throw new InvalidOperationException("InvalidListenerTable");
+            for (int row = 4; row < 4 + count * stride; row += stride)
+            {
+                int offset = row + (ipv6 ? 20 : 8);
+                if ((table[offset] << 8 | table[offset + 1]) != port) continue;
+                byte[] address = new byte[ipv6 ? 16 : 4];
+                Buffer.BlockCopy(table, row + (ipv6 ? 0 : 4), address, 0, address.Length);
+                matches.Add(new GuardTcpListener {
+                    LocalAddress = new System.Net.IPAddress(address).ToString(),
+                    OwningProcess = BitConverter.ToInt32(table, row + stride - 4)
+                });
+            }
+            return;
+        }
+        throw new InvalidOperationException("ListenerTableUnavailable");
+    }
+}
+
 public static class DesktopProtectionFilter
 {
     private const uint NotFound = 0x80320003;
