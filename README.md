@@ -18,7 +18,7 @@ Windows 11 x64 正式版 **v1.0.8**。Windows 安装器尚无 Authenticode 签�
 | --- | --- |
 | 只保护桌面版 | 安装当前用户的 Claude Desktop MSIX，准备 ClaudeCage、专用 Mihomo、Node.js 和可核验的代理出口。 |
 | 同时保护网页 | 在专项面板中使用受支持的 Mozilla 企业版 MSI 加装专用 Firefox。个人 Firefox 不受管理。网页关联需用户在 Windows 默认应用中另行选择。 |
-| 与整机网络保护联动 | 另装 Clash Kill Switch（[下载 v1.4.3](https://github.com/makelifeasier/mihomo-kill-switch-windows/releases/tag/v1.4.3)），确认受管 Global 或 Rule 已就绪。若在 Clash 中启用严格出口，还须核验通过。联动默认关闭。 |
+| 与整机网络保护联动 | 另装 Clash Kill Switch（[下载最新正式版](https://github.com/makelifeasier/mihomo-kill-switch-windows/releases/latest)），确认受管 Global 或 Rule 已就绪。若在 Clash 中启用严格出口，还须核验通过。联动默认关闭。 |
 
 开启联动后，切换 Global / Rule 时若网络保护暂未就绪，运行中的中继会断开连接并等待。恢复后自动重新核验，核验通过才允许重新连接。手动停止中继会取消等待，不会自动打开 Claude 或 Firefox。
 
