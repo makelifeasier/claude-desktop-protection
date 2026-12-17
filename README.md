@@ -2,7 +2,7 @@
 
 Windows 11 x64 上的第三方 Claude 桌面版网络保护工具。可独立于 Clash Kill Switch 安装。
 
-[下载与配置指南](https://makelifeasier.github.io/claude-desktop-protection/) · [English overview](https://makelifeasier.github.io/claude-desktop-protection/#english) · [留言 / Feedback](https://github.com/makelifeasier/claude-desktop-protection/discussions/1)
+[下载与配置指南](https://makelifeasier.github.io/claude-desktop-protection/) · [English overview](https://makelifeasier.github.io/claude-desktop-protection/#english) · [留言 / Feedback](https://github.com/makelifeasier/claude-desktop-protection/discussions/1) · [mklfesr@outlook.com](mailto:mklfesr@outlook.com)
 
 Restrict network access for Claude Desktop and its helpers on Windows 11. A dedicated Firefox profile is optional. This independent project requires ClaudeCage, a dedicated Mihomo instance and Node.js. The installer is unsigned. Verify the checksum and configure protection before use.
 
