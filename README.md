@@ -1,16 +1,18 @@
-# Claude Desktop Protection
+# Claude Desktop Protection｜出口不符，拦截新请求、断开已有连接
 
-Windows 11 x64 上的第三方 Claude 桌面版网络保护工具。可独立于 Clash Kill Switch 安装。
+**代理还在线，出口可能已经变了。** 为 Claude 桌面版和受管辅助进程指定一条代理线路，按 IP、国家或地区核验出口。严格模式在每次转发 HTTPS CONNECT 前核验，出口不符或超时就拒绝新请求，并断开中继正在跟踪的连接。
+
+[**下载 Windows 11 x64 安装包 · v1.0.8**](https://github.com/makelifeasier/claude-desktop-protection/releases/download/v1.0.8/Claude-Desktop-Protection-v1.0.8-win-x64-Setup.exe) · [校验值和源码](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.8) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
 
 [下载与配置指南](https://makelifeasier.github.io/claude-desktop-protection/) · [English overview](https://makelifeasier.github.io/claude-desktop-protection/#english) · [留言 / Feedback](https://github.com/makelifeasier/claude-desktop-protection/discussions/1) · [mklfesr@outlook.com](mailto:mklfesr@outlook.com)
 
-Restrict network access for Claude Desktop and its helpers on Windows 11. A dedicated Firefox profile is optional. This independent project requires ClaudeCage, a dedicated Mihomo instance and Node.js. The installer is unsigned. Verify the checksum and configure protection before use.
+无需安装 Clash Kill Switch 即可使用。可选专用 Firefox，也可联动 [Clash Kill Switch](https://github.com/makelifeasier/mihomo-kill-switch-windows)。切换代理模式时若整机保护尚未就绪，中继会断开并等待，复核通过后才允许重连。
 
-官方永久免费。允许依照 GPLv3 收费再分发，第三方收费不代表官方。另一个独立项目见 [mihomo-kill-switch-windows](https://github.com/makelifeasier/mihomo-kill-switch-windows)。
+**Verify the exit before Claude connects.** On Windows 11, strict mode checks the proxy exit before forwarding each HTTPS CONNECT. A mismatch or timeout blocks new requests and closes active relay connections. Dedicated Firefox and Clash Kill Switch integration are optional.
 
-[下载安装包 v1.0.8](https://github.com/makelifeasier/claude-desktop-protection/releases/download/v1.0.8/Claude-Desktop-Protection-v1.0.8-win-x64-Setup.exe) · [校验值和源码](https://github.com/makelifeasier/claude-desktop-protection/releases/tag/v1.0.8) · [Code signing policy](SIGNING.md) · [GPLv3](LICENSE)
+需要 Claude Desktop MSIX、ClaudeCage、专用 Mihomo 和 Node.js。第三方开源工具，安装器未签名，安装前请校验，安装后需手动配置并启用。官方版本免费，允许依照 GPLv3 收费再分发。
 
-Windows 11 x64 正式版 **v1.0.8**。Windows 安装器尚无 Authenticode 签名。用于限制 Claude Desktop、相关辅助进程和可选专用浏览器的网络路径。项目可以单独使用。安装、迁移和卸载均独立于 Clash Kill Switch。
+Requires Claude Desktop MSIX, ClaudeCage, a dedicated Mihomo instance and Node.js. The installer is unsigned. Verify the checksum and configure protection before use.
 
 ## 先选择需要的功能
 
